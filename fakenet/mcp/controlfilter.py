@@ -156,15 +156,8 @@ def exclusion_clause(filter_string, exclude_ip, exclude_port):
     return build_control_link_exclusion_clause(exclude_ip, exclude_port)
 
 
-def apply_local_control_exclusion(filter_string, local_ip, ports):
-    """Exclude only same-address management TCP requests and replies.
-
-    Windows marks traffic to its own non-loopback interface as loopback too,
-    but a 127/8-only address exemption misses it. Never exempt remote peers
-    or non-management ports (in particular the sample's C2 port).
-    """
-    if filter_string is None:
-        return None
+def local_control_exclusion_clause(local_ip, ports):
+    """Return the canonical same-machine control exclusion term."""
     # Reuse canonical address and numeric port validation.
     build_control_link_exclusion_clause(local_ip, ports)
     address = str(local_ip).strip()
@@ -176,8 +169,20 @@ def apply_local_control_exclusion(filter_string, local_ip, ports):
         raise ControlFilterError('local control port out of range')
     keep = ' and '.join('(tcp.SrcPort != %d and tcp.DstPort != %d)' % (p,p)
                         for p in sorted(set(values)))
-    clause = ('(ip.SrcAddr != %s or ip.DstAddr != %s or ip.Protocol != 6 or (%s))'
+    return ('(ip.SrcAddr != %s or ip.DstAddr != %s or ip.Protocol != 6 or (%s))'
               % (address,address,keep))
+
+
+def apply_local_control_exclusion(filter_string, local_ip, ports):
+    """Exclude only same-address management TCP requests and replies.
+
+    Windows marks traffic to its own non-loopback interface as loopback too,
+    but a 127/8-only address exemption misses it. Never exempt remote peers
+    or non-management ports (in particular the sample's C2 port).
+    """
+    if filter_string is None:
+        return None
+    clause = local_control_exclusion_clause(local_ip, ports)
     if clause in filter_string:
         return filter_string
     marker = ' or (outbound and ipv6'

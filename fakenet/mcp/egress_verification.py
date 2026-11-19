@@ -19,7 +19,7 @@ import socket
 import subprocess
 import time
 
-from fakenet.mcp import MCP_PACKAGE_VERSION, egress_contract, paths
+from fakenet.mcp import MCP_PACKAGE_VERSION, controlfilter, egress_contract, paths
 
 GUEST_VERIFY_BUDGET_SECONDS = 20.0
 ECHO_DESTINATION = '198.51.100.77'
@@ -299,6 +299,35 @@ def _producer_match(run_id, payload):
 
 
 
+# Recognize only the exact term emitted by controlfilter; arbitrary source,
+# protocol or destination-port predicates do not become accepted syntax.
+_LOCAL_PAIR = r'\(tcp\.SrcPort != [0-9]{1,5} and tcp\.DstPort != [0-9]{1,5}\)'
+_LOCAL_TERM = re.compile(
+    r'\(ip\.SrcAddr != (?P<address>[0-9.]{7,15}) or ip\.DstAddr != (?P=address)'
+    r' or ip\.Protocol != 6 or \((?P<pairs>' + _LOCAL_PAIR +
+    r'(?: and ' + _LOCAL_PAIR + r')*)\)\)')
+_LOCAL_TOKEN = '@local-control@'
+
+
+def _project_local_control_term(raw):
+    if _LOCAL_TOKEN in raw.lower():
+        return None
+    terms = list(_LOCAL_TERM.finditer(raw))
+    if not terms:
+        return raw
+    if len(terms) != 1:
+        return None
+    term = terms[0]
+    ports = ','.join(re.findall(r'tcp\.SrcPort != ([0-9]+)', term['pairs']))
+    try:
+        expected = controlfilter.local_control_exclusion_clause(term['address'], ports)
+    except ValueError:
+        return None
+    if term[0] != expected:
+        return None
+    return raw[:term.start()] + _LOCAL_TOKEN + raw[term.end():]
+
+
 def parse_control_filter(text, control_ip=None):
     """Parse a restricted boolean filter and prove control-port exclusion.
 
@@ -313,8 +342,11 @@ def parse_control_filter(text, control_ip=None):
     raw = str(text or '').strip()
     if not raw or len(raw) > 8192:
         return {'ok': False, 'reason': 'filter_missing', 'ports': []}
+    raw = _project_local_control_term(raw)
+    if raw is None:
+        return {'ok': False, 'reason': 'filter_token_unknown', 'ports': []}
     token_re = re.compile(
-        r'\(|\)|\b(?:and|or|not|true|false|outbound|ipv6|ip)\b(?!\.)|'
+        re.escape(_LOCAL_TOKEN) + r'|\(|\)|\b(?:and|or|not|true|false|outbound|ipv6|ip)\b(?!\.)|'
         r'tcp\.srcport\s*!=\s*\d+|tcp\.srcport\s*==\s*\d+|'
         r'tcp\.dstport\s*!=\s*\d+|tcp\.dstport\s*==\s*\d+|'
         r'(?:ip|ipv6)\.dstaddr\s*(?:!=|==|<=|>=|<|>)\s*[0-9a-fA-F:.]+', re.IGNORECASE)
@@ -352,6 +384,8 @@ def parse_control_filter(text, control_ip=None):
         control_address = next(iter(candidates), None)
 
     def atom(token):
+        if token == _LOCAL_TOKEN:
+            return ('var', _LOCAL_TOKEN)
         if token == 'true':
             return ('const', True)
         if token == 'false':
@@ -427,7 +461,6 @@ def parse_control_filter(text, control_ip=None):
     variables = sorted({name for node in _walk_ast(ast)
                         if node[0] == 'var' for name in [node[1]]})
     port_vars = [name for name in variables if name.startswith('port:')]
-    ip_vars = [name for name in variables if name.startswith('ip:')]
     if len(port_vars) > 12:
         return {'ok': False, 'reason': 'filter_too_complex', 'ports': []}
     required = []
@@ -435,14 +468,14 @@ def parse_control_filter(text, control_ip=None):
         required.append(int(name.split(':', 1)[1]))
     # The caller checks required subset; return all observed ports.
     for target in required:
-        others = [name for name in port_vars if name != 'port:%d' % target]
+        # Check both truth values of the generated same-machine clause. This
+        # proves remote exclusion regardless of that separate local policy.
+        others = [name for name in variables if name != 'port:%d' % target]
         for bits in range(1 << len(others)):
             assignment = {name: False for name in variables}
             assignment['port:%d' % target] = True
             for index, name in enumerate(others):
                 assignment[name] = bool(bits & (1 << index))
-            for name in ip_vars:
-                assignment[name] = False
             if _eval_ast(ast, assignment):
                 return {'ok': False, 'reason': 'filter_control_not_excluded',
                         'ports': required}

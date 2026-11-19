@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from fakenet.mcp.controlfilter import (
-    apply_control_link_exclusion, apply_loopback_exclusion)
+    apply_control_link_exclusion, apply_local_control_exclusion, apply_loopback_exclusion)
 from fakenet.mcp.egress_verification import parse_control_filter, _inbound_safe
 from fakenet.mcp.managed import probe_instance
 from fakenet.mcp.coordination import Coordinator
@@ -51,3 +51,41 @@ def test_old_operations_keep_cross_kind_replay_compatibility():
                           describe={}, execute=lambda c: pytest.fail('re-executed'))
     assert replay['replayed'] is True
     assert replay['state_version'] == first['state_version']
+
+
+@pytest.mark.parametrize('base', ['outbound and ip', 'outbound and (ip or ipv6)'])
+def test_local_management_exemption_keeps_remote_control_proof(base):
+    local = '192.0.2.149'
+    host = '192.0.2.1'
+    ports = '28788,28787,28790'
+    remote = apply_loopback_exclusion(apply_control_link_exclusion(base, host, ports))
+    actual = apply_local_control_exclusion(remote, local, ports)
+    remote_clause = '(ip.DstAddr != 192.0.2.1 or (tcp.SrcPort != 28788 and tcp.SrcPort != 28787 and tcp.SrcPort != 28790))'
+    result = parse_control_filter(actual, host)
+    assert result['ok'], result
+    assert result['ports'] == [28787, 28788, 28790]
+    # The same-machine term cannot prove a remote exclusion by itself.
+    assert not parse_control_filter(actual.replace(remote_clause, 'true'), host)['ok']
+    assert not parse_control_filter(actual.replace('ip.Protocol != 6', 'ip.Protocol != 17'), host)['ok']
+    without_one = actual.replace(' and tcp.SrcPort != 28790))', '))', 1)
+    assert 28790 not in parse_control_filter(without_one, host)['ports']
+    widened = actual.replace(' and (ip.SrcAddr', ' or (ip.SrcAddr', 1)
+    assert not parse_control_filter(widened, host)['ok']
+    assert not parse_control_filter(actual + ' or true', host)['ok']
+
+
+def test_captured_filter_shape_verifies_with_current_parser():
+    # Normalized lab addresses, otherwise the exact producer string from the run.
+    captured = (
+        '(outbound and ip and (ip.DstAddr != 192.0.2.1 or (tcp.SrcPort != 28788 and '
+        'tcp.SrcPort != 28787 and tcp.SrcPort != 28790)) and (ip.DstAddr < 127.0.0.0 or '
+        'ip.DstAddr > 127.255.255.255) and (ip.SrcAddr != 192.0.2.149 or ip.DstAddr != '
+        '192.0.2.149 or ip.Protocol != 6 or ((tcp.SrcPort != 28787 and tcp.DstPort != '
+        '28787) and (tcp.SrcPort != 28788 and tcp.DstPort != 28788) and (tcp.SrcPort != '
+        '28790 and tcp.DstPort != 28790)))) or (outbound and ipv6 and ipv6.DstAddr != ::1)'
+    )
+    result = parse_control_filter(captured, '192.0.2.1')
+    assert result == dict(ok=True, reason='restricted_filter_control_excluded',
+                          ports=[28787, 28788, 28790])
+    assert parse_control_filter(captured) == result
+    assert not parse_control_filter('outbound and @local-control@ and tcp.SrcPort != 28790')['ok']
