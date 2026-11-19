@@ -14,6 +14,7 @@ import time
 import base64
 import tempfile
 import csv
+import hashlib
 import subprocess
 import sys
 import uuid
@@ -70,6 +71,36 @@ def process_capture_script():
         "Select-Object Name,State,Started,PathName); "
         "@{modules=$modules;managed=$managed;drivers=$drivers;"
         "service_command=$service.PathName} | ConvertTo-Json -Depth 5 -Compress")
+
+
+
+def _managed_existing_driver(observed, root, image_digest):
+    """Admit only the stopped driver of this installation before a managed run."""
+    matches = [row for row in observed['drivers'] if row.get('Name', '').lower() == 'windivert1.3']
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise RuntimeError('pre-start WinDivert service identity ambiguous')
+    row = matches[0]
+    image = row.get('PathName', '').removeprefix('\\??\\')
+    root, image_key = ntpath.normcase(ntpath.normpath(str(root))), ntpath.normcase(ntpath.normpath(image))
+    if (not ntpath.isabs(image) or not image_key.startswith(root.rstrip('\\')+'\\') or
+            ntpath.basename(image_key) not in ('windivert32.sys', 'windivert64.sys')):
+        raise RuntimeError('pre-start WinDivert service belongs to a different installation')
+    if row.get('State') != 'Stopped' or row.get('Started') is not False:
+        raise RuntimeError('pre-start WinDivert service is not stopped')
+    return {'path': image, 'sha256': image_digest(image)}
+
+
+def _local_driver_digest(image):
+    path = Path(image)
+    if path.resolve(strict=True) != path or not path.is_file():
+        raise RuntimeError('pre-start WinDivert driver image is not an ordinary pinned file')
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _run(command, timeout=60):
@@ -348,11 +379,17 @@ class BaselineStore:
                              'rule', 'name=FakeNet-NG MCP', 'verbose'])
             if firewall == COLLECTION_FAILED:
                 raise RuntimeError('pre-start firewall evidence unavailable')
+        driver_root = Path(sys.executable).parent
+        existing_driver = None
+        if runtime_capture and os.name == 'nt':
+            existing_driver = _managed_existing_driver(
+                json.loads(sections['windivert_processes']), driver_root, _local_driver_digest)
         payload = json.dumps({'run_id': run_id, 'sections': sections,
                               'observation_windows': getattr(sections, 'windows', {}),
                               'reboot_context': getattr(sections, 'reboot_context', None),
                               'firewall': firewall,
-                              'managed_driver_root': str(Path(sys.executable).parent)},
+                              'managed_driver_root': str(driver_root),
+                              'managed_existing_driver': existing_driver},
                              ensure_ascii=False, indent=2) + '\n'
         path = self.root / ('%s.json' % run_id)
         fd, temporary = tempfile.mkstemp(dir=self.root, prefix='.baseline-')
@@ -579,17 +616,17 @@ class BaselineStore:
         self._restore_owned_drivers(baseline, deadline)
 
     def _restore_owned_drivers(self, baseline, deadline):
-        """Undo only a driver service introduced by this installed package.
+        """Clean up this installation's new or explicitly pinned driver only.
 
-        Pre-existing driver services and foreign image paths are untouched;
-        the full audit retains their differences. Other module users block
-        removal rather than risking another process's WinDivert handles.
+        A previously installed service is never deleted or recreated here.
+        A missing, changed or foreign registration remains an audit difference.
         """
         observed = json.loads(baseline['sections']['windivert_processes'])
         if not isinstance(observed, dict) or 'drivers' not in observed:
             raise RuntimeError('driver baseline identity unavailable')
         payload = base64.b64encode(json.dumps({
             'drivers': observed['drivers'],
+            'existing': baseline.get('managed_existing_driver'),
             'root': baseline['managed_driver_root'],
             'supervisor': os.getpid()}).encode()).decode()
         script = (
@@ -597,6 +634,20 @@ class BaselineStore:
             "[Convert]::FromBase64String('" + payload + "')) | ConvertFrom-Json; "
             "$root=[IO.Path]::GetFullPath($b.root).TrimEnd('\\')+'\\'; "
             "$drivers=@(Get-CimInstance Win32_SystemDriver | Where-Object {$_.Name -like 'WinDivert*'}); "
+            "if($null -ne $b.existing){ "
+            "$existing=@($drivers | Where-Object {$_.Name -eq 'WinDivert1.3'}); "
+            "if($existing.Count -ne 1){throw 'pinned WinDivert registration missing or ambiguous'}; "
+            r"$image=$existing[0].PathName -replace '^\\\?\?\\',''; "
+            "if(-not [IO.Path]::GetFullPath($image).StartsWith($root,[StringComparison]::OrdinalIgnoreCase) "
+            "-or $image -ine $b.existing.path -or "
+            "(Get-FileHash -Algorithm SHA256 -LiteralPath $image).Hash -ine $b.existing.sha256)"
+            "{throw 'pinned WinDivert image changed'}; "
+            "if($existing[0].State -ne 'Stopped'){ "
+            "$rows=@(& tasklist.exe /m WinDivert* /fo csv /nh); "
+            "if($LASTEXITCODE -ne 0 -or @($rows | Where-Object {$_.StartsWith([string][char]34)}).Count)"
+            "{throw 'possible live WinDivert users prevent stopped-state recovery'}; "
+            "& sc.exe stop WinDivert1.3 | Out-Null; "
+            "if($LASTEXITCODE -notin @(0,1062)){throw 'pinned WinDivert stop failed'} }}; "
             "foreach($d in $drivers){ "
             "if(@($b.drivers | Where-Object {$_.Name -eq $d.Name}).Count){continue}; "
             r"$path=$d.PathName -replace '^\\\?\?\\',''; "
