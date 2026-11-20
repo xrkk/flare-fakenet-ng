@@ -89,3 +89,28 @@ def test_captured_filter_shape_verifies_with_current_parser():
                           ports=[28787, 28788, 28790])
     assert parse_control_filter(captured) == result
     assert not parse_control_filter('outbound and @local-control@ and tcp.SrcPort != 28790')['ok']
+
+
+def test_captured_filter_with_record_only_inbound_arm_verifies():
+    captured = (
+        '(outbound and ip and (ip.DstAddr != 192.0.2.1 or (tcp.SrcPort != 28788 and '
+        'tcp.SrcPort != 28787 and tcp.SrcPort != 28790)) and (ip.DstAddr < 127.0.0.0 or '
+        'ip.DstAddr > 127.255.255.255) and (ip.SrcAddr != 192.0.2.149 or ip.DstAddr != '
+        '192.0.2.149 or ip.Protocol != 6 or ((tcp.SrcPort != 28787 and tcp.DstPort != '
+        '28787) and (tcp.SrcPort != 28788 and tcp.DstPort != 28788) and (tcp.SrcPort != '
+        '28790 and tcp.DstPort != 28790)))) or (outbound and ipv6 and ipv6.DstAddr != ::1) '
+        'or (inbound and ip and ip.SrcAddr == 192.0.2.1 and ip.DstAddr == 192.0.2.149 '
+        'and ip.Protocol == 6)'
+    )
+    result = parse_control_filter(captured, '192.0.2.1')
+    assert result['ok'], result
+    assert result['ports'] == [28787, 28788, 28790]
+    assert result['inbound_capture_arm'] == {
+        'source': '192.0.2.1', 'destination': '192.0.2.149'}
+    # The record-only inbound arm cannot be relabeled as an outbound bypass.
+    assert not parse_control_filter(
+        captured.replace('inbound', 'outbound', 1), '192.0.2.1')['ok']
+    # A changed inbound protocol is not silently accepted.
+    assert not parse_control_filter(
+        captured.replace('ip.Protocol == 6', 'ip.Protocol == 17'),
+        '192.0.2.1')['ok']

@@ -308,6 +308,34 @@ _LOCAL_TERM = re.compile(
     r'(?: and ' + _LOCAL_PAIR + r')*)\)\)')
 _LOCAL_TOKEN = '@local-control@'
 
+# The live filter may append the record-only inbound capture arm.  It cannot
+# make an outbound control packet true, so prove the outbound exclusion on the
+# remaining expression and keep the arm as an explicit parsed fact.  The
+# separate guest inbound-capture step validates that the handle is record-only.
+_INBOUND_ARM = re.compile(
+    r'\s+or\s+\(inbound\s+and\s+ip\s+and\s+ip\.SrcAddr\s*==\s*'
+    r'(?P<src>[0-9.]+)\s+and\s+ip\.DstAddr\s*==\s*(?P<dst>[0-9.]+)'
+    r'\s+and\s+ip\.Protocol\s*==\s*6\)\s*$', re.IGNORECASE)
+
+
+def _strip_inbound_capture_arm(raw):
+    matches = list(_INBOUND_ARM.finditer(raw))
+    if not matches:
+        return raw, None
+    if len(matches) != 1:
+        return None, None
+    arm = matches[0]
+    import ipaddress
+    try:
+        source = ipaddress.ip_address(arm['src'])
+        destination = ipaddress.ip_address(arm['dst'])
+    except ValueError:
+        return None, None
+    if source.version != 4 or destination.version != 4:
+        return None, None
+    return (raw[:arm.start()].rstrip(),
+            {'source': str(source), 'destination': str(destination)})
+
 
 def _project_local_control_term(raw):
     if _LOCAL_TOKEN in raw.lower():
@@ -342,6 +370,9 @@ def parse_control_filter(text, control_ip=None):
     raw = str(text or '').strip()
     if not raw or len(raw) > 8192:
         return {'ok': False, 'reason': 'filter_missing', 'ports': []}
+    raw, inbound_arm = _strip_inbound_capture_arm(raw)
+    if raw is None:
+        return {'ok': False, 'reason': 'filter_token_unknown', 'ports': []}
     raw = _project_local_control_term(raw)
     if raw is None:
         return {'ok': False, 'reason': 'filter_token_unknown', 'ports': []}
@@ -479,8 +510,11 @@ def parse_control_filter(text, control_ip=None):
             if _eval_ast(ast, assignment):
                 return {'ok': False, 'reason': 'filter_control_not_excluded',
                         'ports': required}
-    return {'ok': True, 'reason': 'restricted_filter_control_excluded',
-            'ports': sorted(required)}
+    result = {'ok': True, 'reason': 'restricted_filter_control_excluded',
+              'ports': sorted(required)}
+    if inbound_arm is not None:
+        result['inbound_capture_arm'] = inbound_arm
+    return result
 
 
 def _walk_ast(node):
