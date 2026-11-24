@@ -705,6 +705,77 @@
             "test/mcp/test_bounded_mcp.py"
           ],
           "collection_profile": "linux-contained-v1"
+        },
+        {
+          "id": "MCP-UNIT-WER-INDEPENDENT-EXIT",
+          "suite_id": "MCP-UNIT",
+          "title": "Explicit WER-independent managed exit backend and retained legacy gates",
+          "platforms": [
+            "any"
+          ],
+          "modes": [
+            "offline"
+          ],
+          "input": {
+            "modules": [
+              "test/mcp/test_debug_exit_backend.py",
+              "test/mcp/test_exit_retention.py",
+              "test/mcp/test_exit_installation.py",
+              "test/mcp/test_exit_monitor.py",
+              "test/mcp/test_exit_entry.py",
+              "test/mcp/test_exit_incident.py",
+              "test/mcp/test_exit_native.py",
+              "test/mcp/test_exit_dump_io.py",
+              "test/mcp/test_exit_intent.py",
+              "test/mcp/test_exit_registration.py",
+              "test/mcp/test_config.py",
+              "test/mcp/test_supervisor_units.py"
+            ]
+          },
+          "steps": [
+            "Collect exact source-bound nodes under the existing formal regression build",
+            "Run every collected node and compare complete JUnit identities",
+            "Run actual native Windows lifecycle separately before readiness"
+          ],
+          "expected": {
+            "positive": "Explicit backend/config/package/install, native observation identity and unchanged owner/resource gates pass",
+            "negative": "Unknown backend, wrong helper/target, spoofed initiator, wrong native exit, incomplete dump or expired window fail closed"
+          },
+          "oracle": {
+            "kind": "junit"
+          },
+          "resources": [
+            "offline-python"
+          ],
+          "readiness": [
+            "Pinned source and builder image; test bodies use controlled files, mocked handles and bounded threads, no sample/VM/network launch"
+          ],
+          "timeout": 300,
+          "cleanup": "Join controlled threads and preserve raw collection/JUnit. Native product helper cleanup is qualified separately on Win10AI.",
+          "dependencies": [],
+          "adapter": "offline-pytest",
+          "collection_safe": true,
+          "required_for_full": true,
+          "stress": false,
+          "sources": [
+            "test/mcp/test_debug_exit_backend.py",
+            "test/mcp/test_exit_retention.py",
+            "test/mcp/test_exit_installation.py",
+            "test/mcp/test_exit_monitor.py",
+            "test/mcp/test_exit_entry.py",
+            "test/mcp/test_exit_incident.py",
+            "test/mcp/test_exit_native.py",
+            "test/mcp/test_exit_dump_io.py",
+            "test/mcp/test_exit_intent.py",
+            "test/mcp/test_exit_registration.py",
+            "test/mcp/test_config.py",
+            "test/mcp/test_supervisor_units.py",
+            "fakenet/mcp/debug_exit.py",
+            "fakenet/mcp/debug_exit_monitor.py",
+            "fakenet/mcp/debug_exit_retention.py",
+            "fakenet/mcp/exit_backend.py"
+          ],
+          "collection_profile": "controlled-offline-pytest-v1"
         }
       ]
     },

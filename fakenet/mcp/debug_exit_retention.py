@@ -10,6 +10,36 @@ from fakenet.mcp.debug_exit import observation_deadline, validate_observation, n
 
 
 class DebugExitRetention(ExitRetention):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._debug_fds, self._debug_inherited = [], []
+
+    def _release_debug_inputs(self):
+        import msvcrt
+        errors = []
+        for handle in list(self._debug_inherited):
+            try:
+                os.set_handle_inheritable(handle, False)
+                self._debug_inherited.remove(handle)
+            except BaseException as exc:
+                errors.append(repr(exc))
+        for fd in list(self._debug_fds):
+            try:
+                if msvcrt.get_osfhandle(fd) not in self._debug_inherited:
+                    os.close(fd)
+                    self._debug_fds.remove(fd)
+            except BaseException as exc:
+                errors.append(repr(exc))
+        if errors:
+            raise RuntimeError('debug helper input release failed: ' + '; '.join(errors))
+
+    def resources_ended(self):
+        return (not self._debug_fds and not self._debug_inherited and super().resources_ended())
+
+    def _release_gate(self):
+        self._release_debug_inputs()
+        super()._release_gate()
+
     def _prepare_record(self):
         self.record['exit_evidence_backend'] = DEBUG
 
@@ -19,7 +49,7 @@ class DebugExitRetention(ExitRetention):
         import msvcrt
         # Record Job ownership before spawn; failure leaves it visible to settle.
         self._helper_job = ManagedJob()
-        fds, inherited = [], []
+        fds, inherited = self._debug_fds, self._debug_inherited
         try:
             for _ in range(3):
                 fds.append(os.open(os.devnull, os.O_RDWR | os.O_BINARY))
@@ -31,15 +61,18 @@ class DebugExitRetention(ExitRetention):
                                          self.directory, inherited)
             self._helper = TargetHandle(pid, allow_terminate=True)
             actual = self._helper.identity()
+            import ctypes as c
+            times = [c.c_uint64() for _ in range(4)]
+            if not self._helper.kernel.GetProcessTimes(self._helper_job.process, *[c.byref(x) for x in times]):
+                raise c.WinError(c.get_last_error())
+            if actual['creation_time'] != str(times[0].value):
+                raise RuntimeError('debug helper differs from original CreateProcess object')
             self._helper_identity = process_identity(pid)
             if (actual['creation_time'] != self._helper_identity['creation_time'] or
                     actual['image'].casefold() != str(self.helper_image).casefold()):
                 raise RuntimeError('debug helper native identity mismatch')
         finally:
-            for handle in inherited:
-                os.set_handle_inheritable(handle, False)
-            for fd in fds:
-                os.close(fd)
+            self._release_debug_inputs()
         end = min(self.deadline or float('inf'), time.monotonic() + 30)
         while time.monotonic() < end:
             entry = self._read_optional('entry.json')
