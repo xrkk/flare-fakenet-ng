@@ -70,7 +70,9 @@ class ExitRetention:
             self.base = root()
             self.directory = run_directory(self.base, run_id)
             self.intent = StopIntent(self.directory, self.record, io=self._intent_io)
+            self._prepare_record()
             self._call('exit-init', dict(record=self.record), time.monotonic() + 10)
+            self._prepare_monitor()
             self.worker = threading.Thread(target=self._watch, name='managed-exit-evidence', daemon=True)
             self.worker.start()
             self.initialized = True
@@ -88,6 +90,12 @@ class ExitRetention:
             # diagnostic Jobs must remain visible even when target exits.
             self.cancel_existing_diagnostics()
             raise
+
+    def _prepare_record(self):
+        pass
+
+    def _prepare_monitor(self):
+        pass
 
     def _open_helper(self, identity):
         self._helper_admission_api = 'OpenProcess'

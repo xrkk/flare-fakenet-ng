@@ -113,8 +113,28 @@ def verify_directory():
         raise RuntimeError('exit diagnostic ACL inheritance is not protected')
 
 
-def verify(package):
+def verify_backend(package, backend):
+    from fakenet.mcp.exit_backend import validate, SPE
+    validate(backend)
+    if backend != SPE:
+        manifest = json.loads((Path(package) / 'mcp-candidate-manifest.json').read_text(encoding='utf-8'))
+        if backend not in manifest.get('exit_evidence_backends', []):
+            raise RuntimeError('exit evidence backend not declared by package')
+
+
+def verify(package, backend='silent-process-exit-v1'):
+    from fakenet.mcp.exit_backend import DEBUG
+    verify_backend(package, backend)
     helper = verify_assets(package)
+    if backend == DEBUG:
+        verify_directory()
+        registry = registration.WindowsRegistry()
+        flag = registry.read(registration.IFEO, 'GlobalFlag')
+        if flag is not None and (flag[0] != 4 or flag[1] & 0x200):
+            raise RuntimeError('debug exit backend conflicts with SPE image flag')
+        if any(registry.read(key, name) is not None for key, name in registration.SLOTS[1:]):
+            raise RuntimeError('debug exit backend conflicts with SPE reporting')
+        return helper
     verify_directory()
     journal = registration._load(root() / 'registration.json')
     if journal.get('phase') != 'installed':
@@ -129,13 +149,23 @@ def verify(package):
     return helper
 
 
-def install(package):
+def install(package, backend='silent-process-exit-v1'):
     from fakenet.mcp.exit_guard import SingleFlight
+    verify_backend(package, backend)
     with SingleFlight():
         assert_no_helpers(package)
         helper = verify_assets(package)
         base = protect_directory()
         journal = base / 'registration.json'
+        from fakenet.mcp.exit_backend import DEBUG
+        if backend == DEBUG:
+            existed = journal.exists()
+            # Restore only the four values owned by the recorded installation.
+            # Drift is rejected by restore; no WER service/policy is touched.
+            if existed:
+                registration.restore(registration.WindowsRegistry(), journal)
+            verify(package, backend=backend)
+            return existed
         previous = registration._load(journal) if journal.exists() else None
         created = not previous or previous.get('phase') != 'installed'
         registration.install(registration.WindowsRegistry(), journal, helper)

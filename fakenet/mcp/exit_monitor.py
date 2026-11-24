@@ -49,6 +49,9 @@ def _published(base, path):
 
 
 def main(arguments):
+    if len(arguments) == 2 and arguments[0] == '--debug':
+        from fakenet.mcp.debug_exit_monitor import main as debug_main
+        return debug_main(arguments[1])
     # The rejection deadline starts before importing the collection modules.
     # It must cover those imports: on AV-loaded acceptance VMs the import
     # set alone can exceed one second, and a watchdog exit there leaves no

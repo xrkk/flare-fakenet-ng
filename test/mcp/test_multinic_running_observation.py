@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fakenet.mcp import running_observation as observation
-from test.mcp.test_running_observation import T, MAC, block, opt, frame, ref, material, evaluate
+from test_running_observation import T, MAC, block, opt, frame, ref, material, evaluate
 
 MANAGEMENT_MAC = '00:0c:29:21:97:f2'
 

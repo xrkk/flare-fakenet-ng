@@ -79,9 +79,11 @@ def cmd_install(args):
         listen_port=args.port,
         allowed_host_ips=args.allowed_host,
         extra_control_ports=getattr(args, 'extra_exclude_port', []) or [],
-        source='install-cli')
+        source='install-cli',
+        exit_evidence_backend=getattr(args, 'exit_evidence_backend', 'silent-process-exit-v1'))
     try:
-        from fakenet.mcp.exit_installation import verify_assets
+        from fakenet.mcp.exit_installation import verify_assets, verify_backend
+        verify_backend(Path(_exe_path()).parent, cfg.exit_evidence_backend)
         verify_assets(Path(_exe_path()).parent)
     except Exception as exc:
         print('exit evidence package preflight failed: %s' % exc, file=sys.stderr)
@@ -127,7 +129,7 @@ def cmd_install(args):
         return 1
     try:
         from fakenet.mcp.exit_installation import install
-        install(Path(_exe_path()).parent)
+        install(Path(_exe_path()).parent, backend=cfg.exit_evidence_backend)
     except Exception as exc:
         print('exit evidence registration failed: %s' % exc, file=sys.stderr)
         return 1
@@ -348,6 +350,7 @@ def build_parser():
     sub = parser.add_subparsers(dest='command')
 
     install = sub.add_parser('install', help='install the Windows service')
+    install.add_argument('--exit-evidence-backend', choices=('silent-process-exit-v1', 'debug-events-v1'), default='silent-process-exit-v1')
     install.add_argument('--listen-ip', required=True)
     install.add_argument('--port', type=int,
                          default=config_module.DEFAULT_PORT)

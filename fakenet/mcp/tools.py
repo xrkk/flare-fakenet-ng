@@ -162,7 +162,11 @@ class AppContext:
                             'firewall protection unverifiable; start refused',
                             {'reason': detail})
 
+                backend_options = {}
+                if config.exit_evidence_backend != 'silent-process-exit-v1':
+                    backend_options['exit_evidence_backend'] = config.exit_evidence_backend
                 supervisor = RealSupervisor(
+                    **backend_options,
                     start_guard=verify_start_boundary,
                     snapshot=_make_snapshot(dirs),
                     baseline_store=_make_baseline_store(dirs),

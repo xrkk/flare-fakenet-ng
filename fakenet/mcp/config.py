@@ -23,7 +23,8 @@ class ServiceConfig:
     def __init__(self, listen_ip, listen_port, allowed_host_ips,
                  log_level='INFO', extra_control_ports=None,
                  stop_grace_seconds=60, source=None,
-                 allow_legacy_protocol=True):
+                 allow_legacy_protocol=True,
+                 exit_evidence_backend='silent-process-exit-v1'):
         if not isinstance(listen_ip, str) or not listen_ip.strip():
             raise ConfigError('listen_ip must be a non-empty string')
         listen_ip = listen_ip.strip()
@@ -69,10 +70,15 @@ class ServiceConfig:
         if not isinstance(allow_legacy_protocol, bool):
             raise ConfigError('allow_legacy_protocol must be a boolean')
         self.allow_legacy_protocol = allow_legacy_protocol
+        from fakenet.mcp.exit_backend import validate
+        try:
+            self.exit_evidence_backend = validate(exit_evidence_backend)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
         self.source = str(source) if source else None
 
     def to_dict(self):
-        return {
+        result = {
             'listen_ip': self.listen_ip,
             'listen_port': self.listen_port,
             'allowed_host_ips': list(self.allowed_host_ips),
@@ -81,6 +87,10 @@ class ServiceConfig:
             'stop_grace_seconds': self.stop_grace_seconds,
             'allow_legacy_protocol': self.allow_legacy_protocol,
         }
+
+        if self.exit_evidence_backend != 'silent-process-exit-v1':
+            result['exit_evidence_backend'] = self.exit_evidence_backend
+        return result
 
     @classmethod
     def from_dict(cls, data, source=None):
@@ -96,6 +106,7 @@ class ServiceConfig:
             stop_grace_seconds=data.get('stop_grace_seconds', 60),
             source=source,
             allow_legacy_protocol=data.get('allow_legacy_protocol', True),
+            exit_evidence_backend=data.get('exit_evidence_backend', 'silent-process-exit-v1'),
         )
 
     @classmethod

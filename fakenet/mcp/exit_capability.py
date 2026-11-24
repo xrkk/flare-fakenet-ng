@@ -30,7 +30,7 @@ def child_main(run_id, ready_handle):
             return 2
     finally:
         kernel.CloseHandle(ready_handle)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         try:
             record = read(root() / 'target.json')
@@ -47,6 +47,14 @@ def child_main(run_id, ready_handle):
             continue
         if (record.get('run_id') == run_id and record.get('pid') == os.getpid()
                 and record.get('command_line') == actual_command):
+            if record.get('exit_evidence_backend') == 'debug-events-v1':
+                try:
+                    ready = read(root() / run_id / 'debug-ready.json')
+                except FileNotFoundError:
+                    time.sleep(0.02)
+                    continue
+                if ready.get('target') != record or ready.get('attached') is not True:
+                    raise RuntimeError('debug capability attach not confirmed')
             kernel.ExitProcess.argtypes = [w.UINT]
             kernel.ExitProcess(0xc006)
         time.sleep(0.02)
@@ -55,7 +63,9 @@ def child_main(run_id, ready_handle):
 
 class NativeCapabilityOwner:
     """One pre-registered self-test responsibility, including failed setup."""
-    def __init__(self, package, supervisor_identity, instance):
+    def __init__(self, package, supervisor_identity, instance, backend='silent-process-exit-v1'):
+        from fakenet.mcp.exit_backend import validate
+        self.backend = validate(backend)
         self.package = Path(package)
         self.supervisor_identity, self.instance = supervisor_identity, instance
         self.job = self.retained = self.event = None
@@ -125,7 +135,7 @@ class NativeCapabilityOwner:
             import msvcrt
             from fakenet.mcp.exit_files import root, publish
             from fakenet.mcp.jobobject import ManagedJob
-            from fakenet.mcp.exit_retention import ExitRetention
+            from fakenet.mcp.exit_backend import retention
             from fakenet.mcp.service_stop import process_identity
             self.job = ManagedJob()
             c, w = self.job.c, self.job.w
@@ -147,7 +157,7 @@ class NativeCapabilityOwner:
             self._check_cancelled()
             self.wait_ready()
             self._check_cancelled()
-            self.retained = ExitRetention(run_id, process_identity(pid),
+            self.retained = retention(self.backend, run_id, process_identity(pid),
                 self.supervisor_identity, self.instance, self.package,
                 hard_deadline=self.deadline)
             self.retained.initialize()

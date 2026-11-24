@@ -51,7 +51,9 @@ class RealSupervisor:
                  config_path_resolver=None, stop_grace_seconds=60,
                  health_interval=None, log_reader=None, probe_impl=None,
                  exclusion=None, artifacts_root=None, fault_injector=None,
-                 start_guard=None):
+                 start_guard=None, exit_evidence_backend='silent-process-exit-v1'):
+        from fakenet.mcp.exit_backend import validate
+        self._exit_backend = validate(exit_evidence_backend)
         self._snapshot = snapshot
         self._baseline_store = baseline_store
         self._config_path_resolver = config_path_resolver
@@ -185,9 +187,9 @@ class RealSupervisor:
                 self._fakenet = ManagedProcess(run_id, self._run_dir, root)
                 self._fakenet.initialize()
                 self._fakenet.wait_ready()
-                from fakenet.mcp.exit_retention import ExitRetention
+                from fakenet.mcp.exit_backend import retention
                 from fakenet.mcp.service_stop import process_identity
-                self._exit_retention = ExitRetention(run_id, self._fakenet.identity,
+                self._exit_retention = retention(self._exit_backend, run_id, self._fakenet.identity,
                     process_identity(), self._exit_instance, root)
                 self._exit_retention.initialize()
                 self._fakenet.observe_creation('before_start')
@@ -272,9 +274,13 @@ class RealSupervisor:
                     or not self._exit_retention.resources_ended()):
                     raise SupervisorStartError('previous exit evidence cleanup unverified')
         package = Path(sys.executable).parent
-        verify(package)
+        if self._exit_backend == 'silent-process-exit-v1':
+            verify(package)
+        else:
+            verify(package, backend=self._exit_backend)
         if self._exit_capability is None:
-            owner = NativeCapabilityOwner(package, process_identity(), self._exit_instance)
+            options = {} if self._exit_backend == 'silent-process-exit-v1' else dict(backend=self._exit_backend)
+            owner = NativeCapabilityOwner(package, process_identity(), self._exit_instance, **options)
             self._capability_owner = owner
             result = verify_native(package, owner.supervisor_identity, self._exit_instance, owner=owner)
             if not owner.ended() or owner._cancel.is_set():

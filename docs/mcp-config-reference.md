@@ -82,3 +82,30 @@ MCP 工具 `stop` 停止的是受管 FakeNet 核心，主管服务仍运行。
 - **不要关闭 `DivertTraffic` 以外的安全相关默认值**除非你明确知道后果；`NetworkMode` 保持 `SingleHost`。
 - PCAP/报告输出：相对路径相对进程工作目录（r58c 上为程序根；后续版本改为 ProgramData 每运行目录）。
 - 修改自定义配置的推荐流：`read_config default.ini` 取基础 → 本地改 → `create_config`/`edit_config` → `load_config` → `start`。
+
+
+### WER-independent managed exit evidence
+
+`exit_evidence_backend` is an explicit deployment choice. Omission retains
+`silent-process-exit-v1`. `debug-events-v1` requires a package manifest declaring
+that backend and can be selected at installation with
+`--exit-evidence-backend debug-events-v1`. There is no automatic fallback.
+
+The debug backend attaches only to this package's dedicated managed process,
+after binding its PID, creation FILETIME, image, command line and supervisor.
+Its helper is created atomically in an independent Job and pinned before attach.
+A successful native exit/dump self-test is required before starting FakeNet.
+The helper can remain resident for the target lifetime; the bounded 60-second
+collection window starts at an actual exit or second-chance exception event.
+Only the initial attach breakpoint is consumed. Application exceptions retain
+normal Windows dispatch. Exit initiators are unknown and never synthesized;
+every exit requires a verified bounded minidump, including normal stop. A crash
+dump may precede the final exit event; the report records that timepoint and
+still verifies the actual native exit status. Owner-collected hang dumps retain
+the existing serialized writer and native/Job cleanup rules.
+
+Installing this mode restores only this product's journaled SPE registry values,
+rejects external registration drift, and never changes WerSvc or WER policies.
+WER can remain disabled. Debug attach changes the dedicated backend process's
+debugger state; it is not attached to analysis samples. The mode must pass real
+Windows start/stop and failure acceptance before a deployment claims readiness.

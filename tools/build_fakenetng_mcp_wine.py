@@ -1179,6 +1179,7 @@ def build(repo, source_commit, output_root, output_directory=None,
         exe_rel = 'fakenetng-mcp.exe'
         manifest = {
             'schema': 'fakenet.mcp-candidate-manifest.v1',
+            'exit_evidence_backends': ['silent-process-exit-v1', 'debug-events-v1'],
             'package_version': PACKAGE_VERSION,
             'source_commit': resolved,
             'source_snapshot_mode': 'commit',
