@@ -776,6 +776,57 @@
             "fakenet/mcp/exit_backend.py"
           ],
           "collection_profile": "controlled-offline-pytest-v1"
+        },
+        {
+          "id": "MCP-UNIT-C2-LIVE-PROBE",
+          "suite_id": "MCP-UNIT",
+          "title": "Bounded live benign nonce packet receipts from the existing paired capture writer",
+          "platforms": [
+            "any"
+          ],
+          "modes": [
+            "offline"
+          ],
+          "input": {
+            "modules": [
+              "test/test_c2_probe_receipts.py",
+              "test/test_capture_originals.py",
+              "test/test_dual_pcap_writer.py"
+            ]
+          },
+          "steps": [
+            "Collect source-bound packet callback and paired writer tests",
+            "Run exact collected nodes and compare complete JUnit identities",
+            "Qualify current native producer and original C2 owner separately on Win10AI"
+          ],
+          "expected": {
+            "positive": "Successful paired writes emit exact packet bytes before PCAP close, bound to native producer and capture identity",
+            "negative": "Malformed nonce, byte mismatch, write failure, exhausted quota and expired flow cannot yield successful evidence"
+          },
+          "oracle": {
+            "kind": "junit"
+          },
+          "resources": [
+            "offline-python"
+          ],
+          "readiness": [
+            "Pinned builder/source; deterministic local packet bytes and temporary files, no live capture or sockets"
+          ],
+          "timeout": 300,
+          "cleanup": "Close all controlled PCAP fixtures and retain collection/JUnit originals.",
+          "dependencies": [],
+          "adapter": "offline-pytest",
+          "collection_safe": true,
+          "required_for_full": true,
+          "stress": false,
+          "sources": [
+            "test/test_c2_probe_receipts.py",
+            "test/test_capture_originals.py",
+            "test/test_dual_pcap_writer.py",
+            "fakenet/capture_probe.py",
+            "fakenet/diverters/diverterbase.py"
+          ],
+          "collection_profile": "controlled-offline-pytest-v1"
         }
       ]
     },

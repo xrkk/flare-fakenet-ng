@@ -1,6 +1,7 @@
 # Copyright 2026 Google LLC
 
 import hashlib
+import json
 import os
 import abc
 import sys
@@ -833,6 +834,8 @@ class DiverterBase(fnconfig.Config):
         self._stop_result = None
         self._stop_error = None
         self._capture_checkpoint = None
+        self._capture_probe_initialized = False
+        self._capture_probe_recorder = None
         self._capture_sealed = False
         self._capture_write_lock = threading.RLock()
 
@@ -1687,6 +1690,29 @@ class DiverterBase(fnconfig.Config):
         originals = getattr(self, '_capture_originals', None)
         if originals is not None:
             originals.record_observation(entry)
+            # A bounded live receipt uses these actual successful writer
+            # inputs. It neither drains/seals PCAP nor invents packet coverage.
+            if not getattr(self, '_capture_probe_initialized', False):
+                self._capture_probe_initialized = True
+                try:
+                    from fakenet.capture_probe import native_recorder
+                    self._capture_probe_recorder = native_recorder()
+                except Exception as exc:
+                    self._capture_probe_recorder = None
+                    self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
+            recorder = getattr(self, '_capture_probe_recorder', None)
+            if recorder is not None:
+                try:
+                    receipt = recorder.observe(raw_bytes, entry, originals.capture_id,
+                                               originals.pair_basename)
+                    if receipt is not None:
+                        self.logger.info('C2_PROBE_PACKET %s', json.dumps(receipt,
+                            sort_keys=True, separators=(',', ':'), allow_nan=False))
+                except Exception as exc:
+                    # Optional probe evidence fails closed at its consumer;
+                    # ordinary capture still retains its original semantics.
+                    self._capture_probe_recorder = None
+                    self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
         return entry
 
     def handle_pkt(self, pkt, callbacks3, callbacks4,
