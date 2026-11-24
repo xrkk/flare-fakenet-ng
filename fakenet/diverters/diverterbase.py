@@ -1626,6 +1626,7 @@ class DiverterBase(fnconfig.Config):
         originals = getattr(self, '_capture_originals', None)
         if originals is not None:
             originals.record_observation(entry)
+            self._record_probe_receipt_locked(raw_bytes, entry, originals)
         pkt._capture_flow_id = flow_id
         pkt._capture_observation = entry
         return True
@@ -1690,30 +1691,33 @@ class DiverterBase(fnconfig.Config):
         originals = getattr(self, '_capture_originals', None)
         if originals is not None:
             originals.record_observation(entry)
-            # A bounded live receipt uses these actual successful writer
-            # inputs. It neither drains/seals PCAP nor invents packet coverage.
-            if not getattr(self, '_capture_probe_initialized', False):
-                self._capture_probe_initialized = True
-                try:
-                    from fakenet.capture_probe import native_recorder
-                    self._capture_probe_recorder = native_recorder()
-                except Exception as exc:
-                    self._capture_probe_recorder = None
-                    self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
-            recorder = getattr(self, '_capture_probe_recorder', None)
-            if recorder is not None:
-                try:
-                    receipt = recorder.observe(raw_bytes, entry, originals.capture_id,
-                                               originals.pair_basename)
-                    if receipt is not None:
-                        self.logger.info('C2_PROBE_PACKET %s', json.dumps(receipt,
-                            sort_keys=True, separators=(',', ':'), allow_nan=False))
-                except Exception as exc:
-                    # Optional probe evidence fails closed at its consumer;
-                    # ordinary capture still retains its original semantics.
-                    self._capture_probe_recorder = None
-                    self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
+            self._record_probe_receipt_locked(raw_bytes, entry, originals)
         return entry
+
+    def _record_probe_receipt_locked(self, raw_bytes, entry, originals):
+        # A bounded live receipt uses these actual successful writer
+        # inputs. It neither drains/seals PCAP nor invents packet coverage.
+        if not getattr(self, '_capture_probe_initialized', False):
+            self._capture_probe_initialized = True
+            try:
+                from fakenet.capture_probe import native_recorder
+                self._capture_probe_recorder = native_recorder()
+            except Exception as exc:
+                self._capture_probe_recorder = None
+                self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
+        recorder = getattr(self, '_capture_probe_recorder', None)
+        if recorder is not None:
+            try:
+                receipt = recorder.observe(raw_bytes, entry, originals.capture_id,
+                                           originals.pair_basename)
+                if receipt is not None:
+                    self.logger.info('C2_PROBE_PACKET %s', json.dumps(receipt,
+                        sort_keys=True, separators=(',', ':'), allow_nan=False))
+            except Exception as exc:
+                # Optional probe evidence fails closed at its consumer;
+                # ordinary capture still retains its original semantics.
+                self._capture_probe_recorder = None
+                self.logger.warning('C2_PROBE_UNAVAILABLE %s', str(exc)[:200])
 
     def handle_pkt(self, pkt, callbacks3, callbacks4,
                    raw_already_captured=False):

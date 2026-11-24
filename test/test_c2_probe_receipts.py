@@ -101,3 +101,31 @@ def test_a_new_marker_on_same_live_flow_cannot_reset_byte_packet_or_time_budget(
     replaced=packet(b'MALTRACE-C2-'+b'b'*32)
     assert probe.observe(replaced,entry(replaced,2),CAPTURE,'p.pcap') is None
     assert probe.observe(raw,entry(raw,3),CAPTURE,'p.pcap') is None
+
+
+def test_real_outbound_writer_and_inbound_callback_share_one_probe_recorder(tmp_path,monkeypatch,caplog):
+    import fakenet.capture_probe as module
+    from test_capture_originals import packet_context
+    created=[]
+    def create():
+        created.append(recorder())
+        return created[-1]
+    monkeypatch.setattr(module,'native_recorder',create)
+    d=make_diverter(tmp_path)
+    up=packet(b'REQ MALTRACE-C2-'+NONCE.encode()+b'\n')
+    down=packet(b'RES MALTRACE-C2-'+NONCE.encode()+b'\n',reverse=True)
+    context=packet_context(up,direction='outbound')
+    with caplog.at_level('INFO',logger=d.logger.name):
+        assert d.write_pcap(context) is True
+        assert d.write_pcap(context) is True  # unchanged second hook is deduplicated
+        inbound=d.record_raw_capture(down,observation_role='inbound',direction='inbound')
+    rows=[json.loads(r.message.split('C2_PROBE_PACKET ',1)[1]) for r in caplog.records if r.message.startswith('C2_PROBE_PACKET ')]
+    assert len(created)==1 and len(rows)==2
+    assert [base64.b64decode(r['packet_b64'],validate=True) for r in rows]==[up,down]
+    assert rows[0]['observation']['observation_role']=='initial'
+    assert rows[0]['observation']['direction']=='outbound'
+    assert rows[1]['observation']==inbound
+    assert [r['observation']['ordinal'] for r in rows]==[1,2]
+    assert rows[0]['capture_id']==rows[1]['capture_id']
+    assert not d.dual_pcap._closed and not d._capture_originals.sealed
+    assert close_capture(d).healthy
