@@ -354,7 +354,13 @@ def apply_probe_kinds(rows, listener_map=None, redirect_all=True):
     for row in rows:
         kind = row.get('kind')
         port = row.get('port')
-        listener = str(listener_map.get(port, '') or '').lower()
+        # TCP and UDP listeners can share a numeric port. Keep legacy maps
+        # compatible, but never apply a declared TCP listener to a UDP probe.
+        if any('%s:%s' % (transport, port) in listener_map
+               for transport in ('tcp', 'udp')):
+            listener = str(listener_map.get('%s:%s' % (kind, port), '') or '').lower()
+        else:
+            listener = str(listener_map.get(port, '') or '').lower()
         if kind == 'icmp':
             probe = 'icmp'
         elif kind == 'dns':

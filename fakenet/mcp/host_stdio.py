@@ -153,9 +153,12 @@ def _safe_transport_error(error, specification):
 
 def _sdk_http_client(specification, timeout):
     headers = _auth_headers(specification)
+    mode = specification.get('sdk_mode', 'auto')
+    if mode not in ('auto', 'legacy'):
+        raise HostFacadeError('invalid_request', 'MCP SDK mode must be auto or legacy')
     url = _checked_endpoint_url(specification.get('url'), 'MCP', specification.get('allowed_hosts'))
     if not headers:
-        return Client(url, read_timeout_seconds=float(timeout))
+        return Client(url, read_timeout_seconds=float(timeout), mode=mode)
     @asynccontextmanager
     async def transport():
         async with httpx.AsyncClient(headers=headers, trust_env=False,
@@ -164,7 +167,7 @@ def _sdk_http_client(specification, timeout):
             async with streamable_http_client(url,
                                               http_client=http_client) as streams:
                 yield streams
-    return Client(transport(), read_timeout_seconds=float(timeout))
+    return Client(transport(), read_timeout_seconds=float(timeout), mode=mode)
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
@@ -460,6 +463,9 @@ def parse_fakenet_config(content):
                     'yes', 'true', '1'):
                 listener_kind += ':tls'
             listener_map[number] = listener_kind
+            protocol = str(parser.get(section, 'Protocol', fallback='TCP')).lower()
+            if protocol in ('tcp', 'udp'):
+                listener_map['%s:%d' % (protocol, number)] = listener_kind
             listener_rules[number] = {
                 'listener': listener_kind,
                 'white': _words(section, 'ProcessWhiteList'),
