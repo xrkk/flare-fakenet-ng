@@ -102,9 +102,11 @@ their original timestamp checks and are never silently rewritten.
   removed from the matrix. Missing IPv6 or unsupported topology stays unknown.
 - `passive_observation.enabled` additionally requires `passive_observe` in the
   pinned scope. The bounded `/usr/bin/dumpcap` child never installs or elevates
-  permissions, changes network policy or creates a daemon. It only supports a
-  single mapped VMware NIC initially, with Ethernet pcapng, complete drop
-  statistics and a post-probe control heartbeat. A fresh, hash-checked stopped
+  permissions, changes network policy or creates a daemon. It observes every
+  connected, uniquely mapped VMware NIC (at most eight) in one Ethernet pcapng,
+  with complete per-interface drop statistics and a post-probe control heartbeat.
+  A NAT data NIC and a Host-Only control NIC must both be captured. A missing
+  interface or a calibration MAC on the wrong interface remains unknown. A fresh, hash-checked stopped
   calibration must prove visibility of each required IPv4 next-hop path.
   Per-family diagnostic facts do not bypass common capture completeness.
   A heartbeat alone cannot prove visibility. Missing capability returns an
@@ -112,7 +114,11 @@ their original timestamp checks and are never silently rewritten.
   Default capture remains non-promiscuous (`-p`). A deployment may explicitly
   opt in with `passive_observation.promiscuous: true` only when the finite
   pinned scope also contains `passive_capture` with `mode: process-promiscuous`,
-  the snapshot's exact `vm_uuid`, `mac`, `interface`, and `dumpcap_sha256`.
+  the snapshot's exact `vm_uuid` and `dumpcap_sha256`. For one NIC, retain the
+  exact `mac` and `interface` fields. For multiple NICs, supply `interfaces` as
+  the complete interface-name-sorted list of exact `{interface, mac}` objects.
+  Every interface must enter the requested mode and return to its own prior
+  state; partial restoration cannot qualify any family.
   This requests reception through the owned capture process, never `ip link`
   or a global mode reset. It keeps the VM-only BPF and 35-second/4-MiB limits,
   waits two seconds after readiness, drains for up to three seconds before

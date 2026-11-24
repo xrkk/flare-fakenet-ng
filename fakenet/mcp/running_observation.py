@@ -155,6 +155,26 @@ def topology(snapshot):
             'route': snapshot.get('route_to_guest'), 'network_type': snapshot.get('network_type')}
 
 
+def _mapped_nics(snapshot):
+    """Keep every connected VM edge, with no guessed or duplicate mapping."""
+    nics = topology(snapshot)['nics']
+    if not 1 <= len(nics) <= 8:
+        raise ValueError('bounded mapped NIC set required')
+    result = []
+    for nic in nics:
+        mac = str(nic.get('mac', '')).lower()
+        interface = str(nic.get('interface', ''))
+        if (not nic.get('interface_present') or
+                not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac) or
+                not re.fullmatch(r'vmnet[0-9]+', interface)):
+            raise ValueError('unsupported capture target')
+        result.append(dict(nic, mac=mac, interface=interface))
+    if (len({nic['interface'] for nic in result}) != len(result) or
+            len({nic['mac'] for nic in result}) != len(result)):
+        raise ValueError('ambiguous capture target')
+    return sorted(result, key=lambda nic: nic['interface'])
+
+
 def _raw_ref(ref):
     if not isinstance(ref, dict):
         raise ValueError('evidence reference missing')
@@ -217,16 +237,15 @@ def evaluate_capture(capture, probe, snapshot, calibration_ref, *, started, ende
             return result
         if parse_error is not None:
             raise parse_error
-        if len(nics) != 1 or not nics[0].get('interface_present'):
-            raise ValueError('single mapped NIC required; other topology unsupported')
-        nic = nics[0]
-        if {x['name'] for x in parsed['interfaces']} != {nic['interface']}:
+        nics = _mapped_nics(snapshot)
+        edges = {(nic['interface'], nic['mac']) for nic in nics}
+        if {x['name'] for x in parsed['interfaces']} != {nic['interface'] for nic in nics}:
             raise ValueError('capture interface mismatch')
         if _time(probe['completed_at']) > ended or any(
                 not started <= _time(row['started']) <= _time(row['ended']) <= ended
                 for row in probe.get('steps') or []):
             raise ValueError('capture window does not cover probe')
-        heartbeat = [p for p in parsed['packets'] if p['mac'] in macs and
+        heartbeat = [p for p in parsed['packets'] if (p['interface'], p['mac']) in edges and
                      p['source_port'] == heartbeat_port and
                      _time(probe['completed_at']) <= p['time'] <= ended]
         if not heartbeat:
@@ -296,15 +315,15 @@ def evaluate_capture(capture, probe, snapshot, calibration_ref, *, started, ende
         # a missing IPv6 route must not erase a calibrated IPv4 observation.
         families = {}
         for family in ('ipv4', 'ipv6'):
-            path = {'family': family, 'interface': nic['interface'],
+            path = {'family': family, 'interface': nics[0]['interface'] if len(nics) == 1 else None,
                     'value': None, 'visible': False}
             try:
                 route = route_keys(probe, family)[family]
                 if route_keys(baseline, family)[family] != route:
                     raise ValueError('calibration guest routes changed:' + family)
                 rows = [row for row in baseline['steps'] if row.get('family') == family and row.get('send_completed') is True]
-                matching = [p for p in old['packets'] if p['mac'] in macs and
-                            p['interface'] == nic['interface'] and p['family'] == family and
+                matching = [p for p in old['packets'] if (p['interface'], p['mac']) in edges and
+                            p['family'] == family and
                             p['source'] == route['source'] and p['destination'] in DESTINATIONS and
                             baseline.get('nonce', '').encode() in p['payload'] and any(
                                 row.get('destination') == p['destination'] and row.get('port') == p['destination_port'] and
@@ -313,9 +332,11 @@ def evaluate_capture(capture, probe, snapshot, calibration_ref, *, started, ende
                                  if capture_window is not None else
                                  (_time(row['started']) <= p['time'] <= _time(row['ended'])))
                                 for row in rows)]
-                if not matching or not baseline.get('nonce'):
+                calibrated_edges = {(p['interface'], p['mac']) for p in matching}
+                if len(calibrated_edges) != 1 or not baseline.get('nonce'):
                     raise ValueError('same-path outbound calibration missing:' + family)
-                path.update(value=True, visible=True, route=route,
+                interface, _ = next(iter(calibrated_edges))
+                path.update(value=True, visible=True, route=route, interface=interface,
                             reason='scoped_running_window_no_egress_observed')
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 path['reason'] = str(exc)
@@ -339,12 +360,13 @@ def capture_options(config, scope, snapshot):
     if mode is not True:
         raise ValueError('invalid promiscuous capture option')
     target = topology(snapshot)
-    nics = target['nics']
-    if len(nics) != 1:
-        raise ValueError('single mapped NIC required')
+    nics = _mapped_nics(snapshot)
     expected = {'mode': 'process-promiscuous', 'vm_uuid': target['vm_uuid'],
-                'interface': nics[0].get('interface'), 'mac': nics[0].get('mac'),
                 'dumpcap_sha256': _sha(Path('/usr/bin/dumpcap').read_bytes())}
+    if len(nics) == 1:
+        expected.update(interface=nics[0]['interface'], mac=nics[0]['mac'])
+    else:
+        expected['interfaces'] = [{'interface': nic['interface'], 'mac': nic['mac']} for nic in nics]
     grant = scope.get('passive_capture')
     if not isinstance(grant, dict) or any(
             not value or grant.get(key) != value for key, value in expected.items()):
@@ -366,31 +388,38 @@ class PassiveCapture:
         if type(promiscuous) is not bool:
             raise ValueError('invalid capture mode')
         self.promiscuous = promiscuous
-        nics = topology(snapshot)['nics']
-        if len(nics) != 1 or not nics[0].get('interface_present'):
-            raise ValueError('single mapped NIC required')
-        self.nic = nics[0]
-        mac = str(self.nic.get('mac', '')).lower()
-        interface = str(self.nic.get('interface', ''))
-        if not re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}', mac) or not re.fullmatch(r'vmnet[0-9]+', interface):
-            raise ValueError('unsupported capture target')
-        self.filter = ('ether src %s and ((dst host 198.51.100.77 or '
-                       'dst host 2001:db8::77) or (tcp src port %d))' %
-                       (mac, heartbeat_port))
+        self.nics = _mapped_nics(snapshot)
+        self.nic = self.nics[0]  # Retain the single-edge API and evidence shape.
+        self.targets = []
+        for nic in self.nics:
+            capture_filter = ('ether src %s and ((dst host 198.51.100.77 or '
+                              'dst host 2001:db8::77) or (tcp src port %d))' %
+                              (nic['mac'], heartbeat_port))
+            self.targets.append({'interface': nic['interface'], 'mac': nic['mac'],
+                                 'filter': capture_filter})
+        self.filter = self.targets[0]['filter']
         binary = Path('/usr/bin/dumpcap')
         self.identity = {'binary': str(binary), 'sha256': _sha(binary.read_bytes()),
-                         'interface': interface, 'filter': self.filter,
                          'promiscuous': promiscuous, 'snaplen': 65535}
+        if len(self.nics) == 1:
+            self.identity.update(interface=self.nic['interface'], filter=self.filter)
+        else:
+            self.identity['targets'] = self.targets
         if promiscuous:
             self.identity.update(settle_seconds=2, drain_seconds=3)
         self.seconds = max(1, min(35, int(seconds)))
 
     def _link_state(self):
+        if len(self.nics) == 1:
+            return self._link_state_for(self.nic)
+        return {'interfaces': {nic['interface']: self._link_state_for(nic) for nic in self.nics}}
+
+    def _link_state_for(self, nic):
         result = subprocess.run(
-            ['/usr/sbin/ip', '-details', '-json', 'link', 'show', self.nic['interface']],
+            ['/usr/sbin/ip', '-details', '-json', 'link', 'show', nic['interface']],
             check=True, capture_output=True, text=True, timeout=2, shell=False)
         rows = json.loads(result.stdout)
-        if len(rows) != 1 or rows[0].get('ifname') != self.nic['interface']:
+        if len(rows) != 1 or rows[0].get('ifname') != nic['interface']:
             raise ValueError('capture interface identity unavailable')
         row = rows[0]
         value = {key: row.get(key) for key in ('ifindex', 'address', 'flags', 'promiscuity')}
@@ -398,7 +427,7 @@ class PassiveCapture:
                 not isinstance(value['flags'], list) or
                 type(value['promiscuity']) is not int):
             raise ValueError('capture interface state incomplete')
-        value['kernel_flags'] = int((Path('/sys/class/net') / self.nic['interface'] / 'flags').read_text().strip(), 16)
+        value['kernel_flags'] = int((Path('/sys/class/net') / nic['interface'] / 'flags').read_text().strip(), 16)
         value['flags'] = sorted(value['flags'])
         return value
 
@@ -411,8 +440,9 @@ class PassiveCapture:
             argv = ['/usr/bin/dumpcap', '-q']
             if not self.promiscuous:
                 argv.append('-p')
-            argv += ['-i', self.nic['interface'], '-f', self.filter, '-s', '65535',
-                     '-a', 'duration:%d' % self.seconds, '-a', 'filesize:4096',
+            for target in self.targets:
+                argv += ['-i', target['interface'], '-f', target['filter'], '-s', '65535']
+            argv += ['-a', 'duration:%d' % self.seconds, '-a', 'filesize:4096',
                      '-w', str(self.path)]
             self.process = subprocess.Popen(
                 argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -427,11 +457,13 @@ class PassiveCapture:
                     if self.promiscuous:
                         time.sleep(2)
                         self.link_active = self._link_state()
-                        if (self.process.poll() is not None or
-                                any(self.link_active[k] != self.link_before[k]
-                                    for k in ('ifindex', 'address')) or
-                                self.link_active['promiscuity'] < self.link_before['promiscuity'] + 1 or
-                                not self.link_active['kernel_flags'] & 0x100):
+                        before = self.link_before.get('interfaces', {'single': self.link_before})
+                        active = self.link_active.get('interfaces', {'single': self.link_active})
+                        if (self.process.poll() is not None or set(before) != set(active) or
+                                any(any(active[name][k] != prior[k] for k in ('ifindex', 'address')) or
+                                    active[name]['promiscuity'] < prior['promiscuity'] + 1 or
+                                    not active[name]['kernel_flags'] & 0x100
+                                    for name, prior in before.items())):
                             raise ValueError('process capture mode unconfirmed')
                         self.mode_ready = True
                     return
