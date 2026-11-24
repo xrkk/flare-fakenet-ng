@@ -85,3 +85,12 @@ def test_multinic_promiscuous_scope_names_every_exact_interface_and_mac(tmp_path
     grant['interfaces'].pop()
     with pytest.raises(ValueError,match='scope mismatch'):
         observation.capture_options({'promiscuous':True},{'passive_capture':grant},host)
+
+
+def test_vmware_default_nat_and_hostonly_networks_map_to_distinct_host_edges():
+    from fakenet.mcp.host_provider import HostProvider
+    fields = {'ethernet0.connectionType':'nat','ethernet1.connectionType':'hostonly'}
+    nics = HostProvider._vmx_nics(fields)
+    assert [nic['vnet'] for nic in nics] == ['vmnet8','vmnet1']
+    fields['ethernet1.vnet'] = 'vmnet19'
+    assert HostProvider._vmx_nics(fields)[1]['vnet'] == 'vmnet19'

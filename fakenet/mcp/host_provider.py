@@ -206,7 +206,7 @@ class HostProvider:
                 'index': index,
                 'present': present,
                 'connection_type': connection,
-                'vnet': item.get('vnet', ''),
+                'vnet': item.get('vnet') or {'nat': 'vmnet8', 'hostonly': 'vmnet1'}.get(connection, ''),
                 'mac': item.get('address') or item.get('generatedAddress',
                                                        ''),
                 'start_connected': str(item.get(
