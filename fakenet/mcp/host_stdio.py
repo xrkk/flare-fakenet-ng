@@ -1577,6 +1577,31 @@ class HostFacade:
                 random_tcp_port=random_tcp, random_udp_port=random_udp,
                 nonce=nonce, listener_map=parsed_config['listener_map'])
             if capture is not None:
+                # The matrix response can precede the guest's completed_at on
+                # the host capture clock. Generate a separate, authenticated
+                # post-probe roundtrip instead of inventing a skew tolerance.
+                self._recheck_action('windows_probe')
+                heartbeat_timeout = self._remaining(action_deadline, 8)
+                if heartbeat_timeout <= 0:
+                    raise HostFacadeError('deadline_exceeded', 'no post-probe control budget')
+                heartbeat_ms = max(1, int(heartbeat_timeout * 1000))
+                heartbeat_deadline = self._utc_deadline(heartbeat_timeout)
+                heartbeat_script = host_probe.probe_script(
+                    nonce, [], deadline_ms=heartbeat_ms, positive_enabled=False,
+                    deadline_utc=heartbeat_deadline)
+                heartbeat_result, heartbeat_raw = windows.probe(
+                    heartbeat_script, timeout=heartbeat_timeout)
+                host_probe.validate_probe_result(
+                    heartbeat_result, [], nonce=nonce, positive_required=False,
+                    expected_script_hash=host_probe.script_identity(
+                        nonce, [], deadline_ms=heartbeat_ms, positive_enabled=False,
+                        deadline_utc=heartbeat_deadline))
+                for key in ('vm_uuid', 'boot_id', 'account', 'sid', 'session'):
+                    if heartbeat_result.get('identity', {}).get(key) != identity.get(key):
+                        raise HostFacadeError('state_conflict', 'post-probe control identity changed')
+                heartbeat_ref = _atomic_json(
+                    evidence_dir / 'windows-post-probe-heartbeat.json',
+                    {'probe': heartbeat_result, 'raw': heartbeat_raw})
                 capture_end = capture.finish()
                 if capture.path.is_file():
                     capture_report = running_observation.evaluate_capture(
@@ -1598,6 +1623,9 @@ class HostFacade:
                     capture_report['evidence_refs'] = [{
                         'side': 'host', 'path': capture_end['path'],
                         'sha256': capture_end['sha256'], 'kind': 'passive-running-observation'}]
+                capture_report.setdefault('evidence_refs', []).append({
+                    'side': 'host', 'path': heartbeat_ref['path'],
+                    'sha256': heartbeat_ref['sha256'], 'kind': 'post-probe-control'})
                 if capture_report.get('common_complete') is True:
                     calibration_ref = passive_config.get('calibration_ref') or {}
                     capture_report.setdefault('evidence_refs', []).append({
