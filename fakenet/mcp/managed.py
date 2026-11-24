@@ -355,7 +355,10 @@ def probe_instance(instance):
         'diverttraffic', 'yes')).lower() == 'no' and diverter is None)
     capture_ready = bool(handle and getattr(handle, 'is_open', False) and
                          capture_alive and capture_error is None)
-    dump_packets = bool(getattr(instance, 'dump_packets', False))
+    writer = getattr(diverter, 'dual_pcap', None)
+    dump_packets = bool(getattr(diverter, 'dump_packets', False)
+                        and writer is not None
+                        and getattr(writer, '_closed', True) is False)
     inbound_handle = getattr(diverter, '_inbound_capture_handle', None)
     inbound_active = bool(inbound_handle is not None and inbound_thread is not None
                           and inbound_thread.is_alive())

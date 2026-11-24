@@ -48,3 +48,29 @@ def test_recorded_capture_failure_revokes_health_before_worker_exits():
         assert observed['capture_error'] == 'writer failed'
     finally:
         listener.close()
+
+
+def test_dump_packets_health_reads_the_actual_diverter_writer_not_fakenet_shell():
+    from fakenet.fakenet import Fakenet
+    instance = Fakenet.__new__(Fakenet)
+    instance.running_listener_providers = []
+    instance.fakenet_config = {'diverttraffic':'yes'}
+    instance.diverter_config = {'dumppackets':'Yes'}
+    instance.diverter = SimpleNamespace(dump_packets=True,
+        dual_pcap=SimpleNamespace(_closed=False))
+    # Real Fakenet has no dump_packets attribute; the writer belongs to Diverter.
+    assert not hasattr(instance, 'dump_packets')
+    assert probe_instance(instance)['dump_packets'] is True
+    instance.diverter.dual_pcap._closed = True
+    assert probe_instance(instance)['dump_packets'] is False
+    instance.diverter.dual_pcap = None
+    assert probe_instance(instance)['dump_packets'] is False
+
+
+def test_stale_shell_dump_flag_cannot_invent_an_active_capture_writer():
+    from fakenet.fakenet import Fakenet
+    instance = Fakenet.__new__(Fakenet)
+    instance.dump_packets = True
+    instance.diverter = SimpleNamespace(dump_packets=False,dual_pcap=None)
+    instance.running_listener_providers = []
+    assert probe_instance(instance)['dump_packets'] is False

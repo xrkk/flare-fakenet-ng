@@ -791,7 +791,8 @@
             "modules": [
               "test/test_c2_probe_receipts.py",
               "test/test_capture_originals.py",
-              "test/test_dual_pcap_writer.py"
+              "test/test_dual_pcap_writer.py",
+              "test/mcp/test_capture_health.py"
             ]
           },
           "steps": [
@@ -800,7 +801,7 @@
             "Qualify current native producer and original C2 owner separately on Win10AI"
           ],
           "expected": {
-            "positive": "Successful paired writes emit exact packet bytes before PCAP close, bound to native producer and capture identity",
+            "positive": "Successful paired writes emit exact packet bytes before PCAP close, bound to native producer and capture identity; DumpPackets reads the actual open Diverter writer, never a stale Fakenet shell attribute",
             "negative": "Malformed nonce, byte mismatch, write failure, exhausted quota and expired flow cannot yield successful evidence"
           },
           "oracle": {
@@ -824,7 +825,9 @@
             "test/test_capture_originals.py",
             "test/test_dual_pcap_writer.py",
             "fakenet/capture_probe.py",
-            "fakenet/diverters/diverterbase.py"
+            "fakenet/diverters/diverterbase.py",
+            "test/mcp/test_capture_health.py",
+            "fakenet/mcp/managed.py"
           ],
           "collection_profile": "controlled-offline-pytest-v1"
         }
