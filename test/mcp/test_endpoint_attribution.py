@@ -420,6 +420,7 @@ def test_runtime_baseline_refuses_route_table_without_default_route(tmp_path, mo
     monkeypatch.setattr(module, '_run', lambda command, timeout=None: 'evidence')
     store = module.BaselineStore(tmp_path / 'baselines')
     good = {field: 'x' for field in module.BASELINE_FIELDS}
+    good['windivert_processes'] = json.dumps({'drivers': []})
     good['routes'] = 'active routes:\n 0.0.0.0  0.0.0.0  192.168.204.2  192.168.204.233  26\n'
     monkeypatch.setattr(module, 'capture', lambda deadline=None: module.CapturedSections(good))
     store.save('run-guard-1')  # runtime capture accepts a routable snapshot
