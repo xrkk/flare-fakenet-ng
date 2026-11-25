@@ -175,6 +175,7 @@ class RealSupervisor:
                 settle_dead_socket_rows()
                 _assert_startup_network_ready(run_id, parsed, self._diagnostic_call)
                 saved = self._baseline_store.save(run_id)
+                self._endpoint_observation.retain_baseline_owners(self._baseline_store.load(run_id))
                 self._marker = dict(run_id=run_id, controller_id=controller,
                                     state_version=coordinator.snapshot()['state_version'],
                                     command_id=coordinator.current_command_id,
@@ -312,6 +313,9 @@ class RealSupervisor:
         try:
             report = observation.finish(deadline)
             if report.get('absent'):
+                release = getattr(observation, 'release_owner_handles', None)
+                if release is not None:
+                    release()
                 return True
         except Exception:
             logger.exception('endpoint observation finalization failed')

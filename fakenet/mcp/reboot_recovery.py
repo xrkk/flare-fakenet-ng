@@ -232,7 +232,7 @@ def cross_boot_pair(baseline, samples, proof):
             'reason': 'two_current_samples_match' if accepted else 'cross_boot_evidence_incomplete_or_changed'}
 
 
-def same_boot_owner_proof(decision, sample, *, foreign=False):
+def same_boot_owner_proof(decision, sample, *, foreign=False, baseline=None, retained=None):
     """A reused PID cannot carry a previous process's start-only proof."""
     try:
         context = sample['reboot_context']
@@ -241,7 +241,10 @@ def same_boot_owner_proof(decision, sample, *, foreign=False):
             if not foreign and row.get('direction') != 'added':
                 continue
             pid = integer(row['pid'])
-            owner = owners[pid]
+            owner = owners.get(pid) or {}
+            if foreign and row.get('direction') == 'removed' and _ended_foreign_owner(
+                    row, sample, baseline, retained):
+                continue
             if owner.get('alive') is not True or owner.get('error') or not owner.get('image'):
                 return False
             if foreign:
@@ -251,6 +254,49 @@ def same_boot_owner_proof(decision, sample, *, foreign=False):
                 _native_owner(owner, context, _window(sample)[1], '')
         return bool(decision.get('attributed'))
     except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _ended_foreign_owner(row, sample, baseline, retained):
+    """A removed UDP row may belong to an exactly retained, now-ended owner.
+
+    No PID absence, service name or saved receipt can substitute for a handle
+    retained in this live observer. Added endpoints still need the current
+    alive owner check. All original epoch and foreign/UDP gates stay in force.
+    """
+    try:
+        if (not baseline or not retained or retained.get('closed') is not False or
+                retained['run_id'] != baseline['run_id'] or sample['run_id'] != baseline['run_id']):
+            return False
+        old_context, context = baseline['reboot_context'], sample['reboot_context']
+        boot = integer(context['boot']['start_ns'])
+        if (old_context.get('schema') != SCHEMA or context.get('schema') != SCHEMA or
+                integer(old_context['boot']['start_ns']) != boot or
+                integer(context['boot_after']) != boot or
+                str(old_context['boot']['computer']).lower() != str(context['boot']['computer']).lower()):
+            return False
+        pid = integer(row['pid'])
+        matches = [x for x in retained['owners'] if integer(x['pid']) == pid]
+        old = _owners(old_context)[pid]
+        if len(matches) != 1 or old.get('alive') is not True or old.get('error'):
+            return False
+        held = matches[0]
+        initial, current = held['initial'], held['current']
+        b0, b1 = _window(baseline)
+        a0, a1 = _window(sample)
+        if not b1 <= integer(held['acquired_ns']) < a0 <= a1 <= integer(retained['observed_ns']):
+            return False
+        if not boot <= filetime_ns(initial['birth_ticks']) <= b0:
+            return False
+        if (initial.get('alive') is not True or current.get('alive') is not False or
+                current.get('handle_signaled') is not True or current.get('error') or
+                not 0 <= integer(current['exit_code']) <= 0xffffffff):
+            return False
+        return (integer(initial['pid']) == pid == integer(current['pid']) and
+                str(initial['birth_ticks']) == str(current['birth_ticks']) == str(old['birth_ticks']) and
+                cim_creation_matches(initial['birth_ticks'], row['creation_time']) and
+                _image(initial['image']) == _image(current['image']) == _image(old['image']))
+    except (KeyError, TypeError, ValueError, OverflowError):
         return False
 
 
@@ -270,7 +316,7 @@ $services=@(Get-CimInstance Win32_Service|Where-Object State -eq 'Running'|ForEa
 '''
 
 
-def native_process_identity(pid):
+def native_process_identity(pid, *, retained_handle=None):
     """Keep image, creation and liveness pinned to one limited-query handle."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -283,7 +329,7 @@ def native_process_identity(pid):
     k.QueryFullProcessImageNameW.argtypes = [w.HANDLE,w.DWORD,w.LPWSTR,c.POINTER(w.DWORD)]
     k.QueryFullProcessImageNameW.restype = w.BOOL
     k.WaitForSingleObject.argtypes = [w.HANDLE,w.DWORD]; k.WaitForSingleObject.restype = w.DWORD
-    handle = k.OpenProcess(0x1000 | 0x100000, False, int(pid))
+    handle = retained_handle or k.OpenProcess(0x1000 | 0x100000, False, int(pid))
     if not handle:
         raise OSError('limited process handle unavailable')
     token = w.HANDLE()
@@ -315,12 +361,23 @@ def native_process_identity(pid):
                     if a.ConvertSidToStringSidW(pointer,c.byref(text)):
                         try: sid = text.value
                         finally: k.LocalFree(c.cast(text,c.c_void_p))
-        return {'pid':int(pid), 'birth_ticks':str((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime),
-                'image':image.value, 'critical':role, 'sid':sid,
-                'alive':k.WaitForSingleObject(handle,0) == 258}
+        wait = k.WaitForSingleObject(handle, 0)
+        if wait not in (0, 258):
+            raise OSError('native process liveness observation failed')
+        result = {'pid':int(pid), 'birth_ticks':str((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime),
+                  'image':image.value, 'critical':role, 'sid':sid, 'alive':wait == 258}
+        if retained_handle is not None:
+            code = w.DWORD()
+            k.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
+            k.GetExitCodeProcess.restype = w.BOOL
+            if not k.GetExitCodeProcess(handle, c.byref(code)):
+                raise OSError('retained owner exit status unavailable')
+            result.update(handle_signaled=wait == 0, exit_code=int(code.value))
+        return result
     finally:
         if token.value: k.CloseHandle(token)
-        k.CloseHandle(handle)
+        if retained_handle is None:
+            k.CloseHandle(handle)
 
 
 def capture_context(deadline=None, owner_pids=()):

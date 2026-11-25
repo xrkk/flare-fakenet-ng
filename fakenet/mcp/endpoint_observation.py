@@ -61,6 +61,7 @@ class EndpointObservation:
         self.execute = execute
         self.start_info = None
         self.finished = None
+        self.owner_handles = None
 
     def _action(self, action, deadline=None):
         return self.execute(trace_action_script(action, self.run_id, self.active), deadline)
@@ -73,6 +74,28 @@ class EndpointObservation:
         write_evidence(self.directory / 'endpoint-trace-start.json', {
             'run_id': self.run_id, 'time_ns': time.time_ns(),
             'trace': self.start_info, 'processes': processes})
+
+    def retain_baseline_owners(self, baseline):
+        if self.owner_handles is not None or baseline['run_id'] != self.run_id:
+            raise ValueError('baseline owner retention identity already used or mismatched')
+        from fakenet.mcp.endpoint_owner_handles import EndpointOwnerHandles
+        self.owner_handles = EndpointOwnerHandles(baseline)
+        try:
+            write_evidence(self.directory / 'endpoint-owner-handles-start.json', self.owner_handles.observe())
+        except BaseException:
+            self.owner_handles.close()
+            raise
+
+    def release_owner_handles(self):
+        if self.owner_handles is not None and not self.owner_handles.closed:
+            report = self.owner_handles.observe()
+            self.owner_handles.close()
+            report['handles_closed'] = self.owner_handles.closed
+            write_evidence(self.directory / 'endpoint-owner-handles-end.json', report)
+
+    def _retained_proof(self):
+        return ({'retained_owners': self.owner_handles.observe()}
+                if self.owner_handles is not None and not self.owner_handles.closed else {})
 
     def finish(self, deadline=None):
         if self.finished is not None:
@@ -130,7 +153,7 @@ class EndpointObservation:
         start = json.loads((self.directory / 'endpoint-trace-start.json').read_text())
         if start.get('run_id') != self.run_id:
             raise ValueError('endpoint trace start identity mismatch')
-        return {'run_id': self.run_id, 'start': start}
+        return dict(run_id=self.run_id, start=start, **self._retained_proof())
 
     def audit_proof(self, deadline=None):
         """Read only this completed run's hash-bound evidence for comparison."""
@@ -144,7 +167,7 @@ class EndpointObservation:
                 end['sha256'] != digest or events.get('etl_sha256') != digest):
             raise ValueError('endpoint evidence identity/hash mismatch')
         return dict(run_id=self.run_id, start=start, end=end,
-                    events=events['events'], etl_sha256=digest)
+                    events=events['events'], etl_sha256=digest, **self._retained_proof())
 
 
 def stop_orphan_observers(artifacts_root, exclude_run=None, execute=powershell_json):

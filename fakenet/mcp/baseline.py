@@ -542,8 +542,11 @@ class BaselineStore:
                         foreign = [foreign_udp_owner_changes(baseline, sample, proof)
                                    for sample in samples]
                         accepted = (foreign[-1]['accepted'] and
-                                    same_boot_owner_proof(foreign[-1], samples[-1], foreign=True))
+                                    same_boot_owner_proof(foreign[-1], samples[-1], foreign=True,
+                                                          baseline=baseline, retained=proof.get('retained_owners')))
                         decision['foreign_owner_samples'] = foreign
+                        if proof.get('retained_owners') is not None:
+                            decision['retained_owners'] = proof['retained_owners']
                         decision['accepted'] = accepted
                     except Exception as exc:
                         decision['foreign_owner_samples'] = [{'accepted': False,
