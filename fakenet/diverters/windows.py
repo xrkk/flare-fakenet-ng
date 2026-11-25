@@ -1318,7 +1318,9 @@ class Diverter(DiverterBase, WinUtilMixin):
                         'inbound', prev_recv_return, loop_top):
                     return
                 try:
-                    wdpkt = self._inbound_capture_handle.recv()
+                    # pydivert 2.1.0 defaults to 1500 bytes, which truncates
+                    # loopback/large-MTU IP packets before either PCAP writer.
+                    wdpkt = self._inbound_capture_handle.recv(bufsize=65575)
                 except WindowsError as exc:
                     if exc.winerror in (4, 6, 995):
                         return
@@ -1555,7 +1557,9 @@ class Diverter(DiverterBase, WinUtilMixin):
                     # capture failure (candidate12 sst-002 rerun: three
                     # run.log tracebacks and a failed stop cascade).
                     return
-                wdpkt = handle.recv()
+                # Full standard IPv4/IPv6 packet, including the IPv6 header.
+                # Never inherit pydivert's Ethernet-MTU-sized default.
+                wdpkt = handle.recv(bufsize=65575)
                 prev_recv_return = time.monotonic()
 
                 if wdpkt is None:

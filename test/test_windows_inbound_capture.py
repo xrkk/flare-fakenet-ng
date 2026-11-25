@@ -191,7 +191,7 @@ class InboundCaptureTests(unittest.TestCase):
                    _FakePacket(b'\x45\x00\x00\x15')]
         writer = mock.Mock()
 
-        def recv():
+        def recv(bufsize=65575):
             if packets:
                 return packets.pop(0)
             diverter._stopping.set()
