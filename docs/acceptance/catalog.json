@@ -830,6 +830,64 @@
             "fakenet/mcp/managed.py"
           ],
           "collection_profile": "controlled-offline-pytest-v1"
+        },
+        {
+          "id": "MCP-UNIT-ENDED-UDP-OWNER",
+          "suite_id": "MCP-UNIT",
+          "title": "Retained native identity for exited baseline UDP owners and strict refusal regressions",
+          "platforms": [
+            "any"
+          ],
+          "modes": [
+            "offline"
+          ],
+          "input": {
+            "modules": [
+              "test/mcp/test_endpoint_owner_handles.py",
+              "test/mcp/test_endpoint_attribution.py",
+              "test/mcp/test_reboot_recovery.py",
+              "test/mcp/test_endpoint_observation.py",
+              "test/mcp/test_baseline_control_clients.py"
+            ]
+          },
+          "steps": [
+            "Collect exact committed regression nodes",
+            "Run bounded mocked/native-evidence replay tests and compare JUnit identities",
+            "Qualify actual retained Windows handles and normal stop separately on Win10AI"
+          ],
+          "expected": {
+            "positive": "An exact pre-existing, non-managed, removed UDP owner may have exited when its originally retained native handle proves the same birth/image and signaled exit",
+            "negative": "Missing handle, wrong boot/run/birth/image/window, added or managed endpoints and unrelated section differences still refuse"
+          },
+          "oracle": {
+            "kind": "junit"
+          },
+          "resources": [
+            "offline-python"
+          ],
+          "readiness": [
+            "Pinned source; fixtures use controlled temporary files, synthetic clocks and mocked handles, no native service or external network changes"
+          ],
+          "timeout": 300,
+          "cleanup": "Close owned mock handles; retain original fixture and JUnit evidence. Actual Windows handles are separately qualified.",
+          "dependencies": [],
+          "adapter": "offline-pytest",
+          "collection_safe": true,
+          "required_for_full": true,
+          "stress": false,
+          "sources": [
+            "test/mcp/test_endpoint_owner_handles.py",
+            "test/mcp/test_endpoint_attribution.py",
+            "test/mcp/test_reboot_recovery.py",
+            "test/mcp/test_endpoint_observation.py",
+            "test/mcp/test_baseline_control_clients.py",
+            "fakenet/mcp/endpoint_owner_handles.py",
+            "fakenet/mcp/endpoint_observation.py",
+            "fakenet/mcp/reboot_recovery.py",
+            "fakenet/mcp/baseline.py",
+            "fakenet/mcp/supervisor.py"
+          ],
+          "collection_profile": "controlled-offline-pytest-v1"
         }
       ]
     },
