@@ -65,7 +65,7 @@ def observation_deadline(notice, target, helper, owner_cap, now):
         raise ValueError('debug exit observation identity/event mismatch')
     start, end = notice.get('observed_monotonic'), notice.get('deadline_monotonic')
     if (not _number(start) or not _number(end) or not _number(now)
-            or start > now or not 0 < end - start <= 60):
+            or start > now or not start < end <= start + 60):
         raise ValueError('debug exit observation deadline mismatch')
     if owner_cap is not None and not _number(owner_cap):
         raise ValueError('debug exit owner deadline invalid')

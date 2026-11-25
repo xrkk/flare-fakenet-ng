@@ -169,3 +169,25 @@ def test_resident_helper_age_is_not_an_exit_collection_deadline(monkeypatch):
     obj._finish = lambda report: setattr(obj, 'result', report)
     obj._watch()
     assert obj.result['complete'] and obj.deadline is None and obj.done.is_set()
+
+
+def test_real_cold_boot_fractional_deadline_keeps_exact_producer_ceiling():
+    import math
+    from fakenet.mcp.debug_exit import observation_deadline
+    identity = dict(pid=42, creation_time='1234')
+    helper = dict(pid=44, creation_time='1236')
+    # Win10AI original selftest: start=72.687, end=132.687. Subtraction
+    # rounds to 60.000000000000014 although the producer used start + 60.
+    start = 72.687
+    ceiling = start + 60
+    assert ceiling - start > 60
+    notice = dict(backend=DEBUG, target=identity, helper=helper,
+                  event_kind=5, observed_monotonic=start,
+                  deadline_monotonic=ceiling)
+    assert observation_deadline(notice, identity, helper, None, 73) == ceiling
+    assert observation_deadline(notice, identity, helper, 130, 73) == 130
+    for end in (start, math.nextafter(start, -math.inf),
+                math.nextafter(ceiling, math.inf)):
+        with pytest.raises(ValueError, match='deadline mismatch'):
+            observation_deadline(dict(notice, deadline_monotonic=end),
+                                 identity, helper, None, 73)
