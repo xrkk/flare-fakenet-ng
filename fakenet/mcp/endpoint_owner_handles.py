@@ -13,6 +13,7 @@ class NativeOwnerHandle:
         import ctypes as c
         from ctypes import wintypes as w
         self.pid = int(pid)
+        self.initial_identity = None
         self.kernel = c.WinDLL('kernel32', use_last_error=True)
         self.kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
         self.kernel.OpenProcess.restype = w.HANDLE
@@ -26,7 +27,11 @@ class NativeOwnerHandle:
         from fakenet.mcp.reboot_recovery import native_process_identity
         if not self.handle:
             raise OSError('baseline owner handle is closed')
-        return native_process_identity(self.pid, retained_handle=self.handle)
+        current = native_process_identity(self.pid, retained_handle=self.handle,
+                                          retained_identity=self.initial_identity)
+        if self.initial_identity is None and current.get('alive') is True:
+            self.initial_identity = copy.deepcopy(current)
+        return current
 
     def close(self):
         if self.handle:

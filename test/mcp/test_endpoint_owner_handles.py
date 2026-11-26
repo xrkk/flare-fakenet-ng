@@ -85,3 +85,23 @@ def test_retention_closes_mismatched_native_instance_and_supplies_no_proof():
  h=EndpointOwnerHandles(b,factory=Handle)
  assert not h.observe()['owners'] and state['closed']==1
  h.close()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='native Windows process handles')
+def test_native_retained_handle_reads_exact_identity_after_child_exit():
+ import subprocess
+ from fakenet.mcp.endpoint_owner_handles import NativeOwnerHandle
+ child=subprocess.Popen([sys.executable,'-I','-c','import time; time.sleep(2)'])
+ handle=None
+ try:
+  handle=NativeOwnerHandle(child.pid)
+  before=handle.observe()
+  assert before['alive'] is True and before['handle_signaled'] is False
+  assert child.wait(timeout=10)==0
+  after=handle.observe()
+  assert after['alive'] is False and after['handle_signaled'] is True
+  assert after['birth_ticks']==before['birth_ticks'] and after['image']==before['image']
+  assert after['exit_code']==0 and after['image_source']=='same_handle_pre_exit_native_identity'
+ finally:
+  if handle is not None:handle.close()
+  if child.poll() is None:child.terminate();child.wait(timeout=10)

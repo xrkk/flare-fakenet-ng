@@ -316,7 +316,7 @@ $services=@(Get-CimInstance Win32_Service|Where-Object State -eq 'Running'|ForEa
 '''
 
 
-def native_process_identity(pid, *, retained_handle=None):
+def native_process_identity(pid, *, retained_handle=None, retained_identity=None):
     """Keep image, creation and liveness pinned to one limited-query handle."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -336,8 +336,31 @@ def native_process_identity(pid, *, retained_handle=None):
     try:
         image = c.create_unicode_buffer(32768); size = w.DWORD(len(image))
         times = [w.FILETIME() for _ in range(4)]
-        if not k.GetProcessTimes(handle, *[c.byref(t) for t in times]) or not k.QueryFullProcessImageNameW(handle,0,image,c.byref(size)):
-            raise OSError('native image/birth unavailable')
+        if not k.GetProcessTimes(handle, *[c.byref(t) for t in times]):
+            raise OSError('native birth unavailable')
+        birth = str((times[0].dwHighDateTime << 32) | times[0].dwLowDateTime)
+        wait = k.WaitForSingleObject(handle, 0)
+        if wait not in (0, 258):
+            raise OSError('native process liveness observation failed')
+        if retained_handle is not None and wait == 0:
+            # Windows can no longer answer QueryFullProcessImageName after
+            # exit even though the retained process object still supplies
+            # birth, wait status and exit code. Reuse only the image observed
+            # through this same handle while it was alive, never by PID.
+            if (not retained_identity or retained_identity.get('alive') is not True or
+                    retained_identity.get('pid') != int(pid) or
+                    retained_identity.get('birth_ticks') != birth or
+                    not retained_identity.get('image')):
+                raise OSError('retained pre-exit identity unavailable')
+            code = w.DWORD()
+            k.GetExitCodeProcess.argtypes = [w.HANDLE, c.POINTER(w.DWORD)]
+            k.GetExitCodeProcess.restype = w.BOOL
+            if not k.GetExitCodeProcess(handle, c.byref(code)):
+                raise OSError('retained owner exit status unavailable')
+            return dict(retained_identity, alive=False, handle_signaled=True,
+                        exit_code=int(code.value), image_source='same_handle_pre_exit_native_identity')
+        if not k.QueryFullProcessImageNameW(handle,0,image,c.byref(size)):
+            raise OSError('native image unavailable')
         critical = w.BOOL()
         critical_query = getattr(k, 'IsProcessCritical', None)
         role = None
