@@ -718,8 +718,11 @@ class DiverterBase(fnconfig.Config):
 
         if not gw_ok:
             if self.external_access_policy in ('egresscontrol', 'domainallowlist'):
-                raise RuntimeError(
-                    'EgressControl requires a gateway before startup')
+                from fakenet.isolated_takeover import native_route
+                from fakenet.mcp.baseline import _run
+                if not native_route(self._dict, os.name, lambda: _run(['route', 'print', '-4'])):
+                    raise RuntimeError(
+                        'EgressControl requires a gateway before startup')
             self.logger.warning('         Please configure a default ' +
                                 'gateway or route in order to intercept ' +
                                 'external traffic.')
@@ -738,8 +741,11 @@ class DiverterBase(fnconfig.Config):
 
         if not dns_ok:
             if self.external_access_policy in ('egresscontrol', 'domainallowlist'):
-                raise RuntimeError(
-                    'EgressControl requires an upstream DNS before startup')
+                from fakenet.isolated_takeover import native_route
+                from fakenet.mcp.baseline import _run
+                if not native_route(self._dict, os.name, lambda: _run(['route', 'print', '-4'])):
+                    raise RuntimeError(
+                        'EgressControl requires an upstream DNS before startup')
             self.logger.warning('         Please configure a DNS server ' +
                                 'in order to allow network resolution.')
 

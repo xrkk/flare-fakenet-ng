@@ -348,7 +348,7 @@ class BaselineStore:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def save(self, run_id, sections=None):
+    def save(self, run_id, sections=None, *, isolated_takeover_config=None):
         runtime_capture = sections is None
         sections = sections or capture()
         if any(field not in sections or sections[field] in (None, COLLECTION_FAILED)
@@ -370,9 +370,16 @@ class BaselineStore:
                     r'(?m)^[ \t]*0\.0\.0\.0[ \t]+0\.0\.0\.0[ \t]+'
                     r'\S+[ \t]+(?:[0-9]{1,3}\.){3}[0-9]{1,3}[ \t]+'
                     r'[0-9]+[ \t]*\r?$', str(sections['routes'])):
-                raise RuntimeError(
-                    'pre-start baseline network snapshot incomplete: '
-                    'no default route')
+                from fakenet.isolated_takeover import settings, stable_route
+                sink = settings(isolated_takeover_config or {})
+                if sink is None:
+                    raise RuntimeError(
+                        'pre-start baseline network snapshot incomplete: '
+                        'no default route')
+                # The opt-in cannot turn a mid-reset empty/persistent table
+                # into evidence. Reobserve the exact connected private route.
+                time.sleep(0.1)
+                stable_route(sections['routes'], _run(['route', 'print', '-4']), sink)
         firewall = None
         if runtime_capture:
             firewall = _run(['netsh', 'advfirewall', 'firewall', 'show',
