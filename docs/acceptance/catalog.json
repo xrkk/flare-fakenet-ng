@@ -866,7 +866,7 @@
             "offline-python"
           ],
           "readiness": [
-            "Pinned source; fixtures use controlled temporary files, synthetic clocks and mocked handles, no native service or external network changes"
+            "Pinned source; fixtures use controlled temporary files, synthetic clocks, mocked handles and one bounded authored Python child, no native service or external network changes"
           ],
           "timeout": 300,
           "cleanup": "Close owned mock handles; retain original fixture and JUnit evidence. Actual Windows handles are separately qualified.",
