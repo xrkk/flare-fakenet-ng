@@ -888,6 +888,51 @@
             "fakenet/mcp/supervisor.py"
           ],
           "collection_profile": "controlled-offline-pytest-v1"
+        },
+        {
+          "id": "MCP-UNIT-LATE-HEALTH-IPC",
+          "suite_id": "MCP-UNIT",
+          "title": "Late health reply drainage with exact run/sequence and terminal wire-fault refusal",
+          "platforms": [
+            "any"
+          ],
+          "modes": [
+            "offline"
+          ],
+          "input": {
+            "module": "test/mcp/test_managed_ipc_faults.py"
+          },
+          "steps": [
+            "Collect exact committed anonymous-pipe and health-loop regression nodes",
+            "Run each source-bound node and compare complete JUnit identities",
+            "Qualify actual Win10AI lifecycle separately before deployment readiness"
+          ],
+          "expected": {
+            "positive": "A timed-out health reply is consumed once and never reused as fresh evidence; only the current matching response can recover health",
+            "negative": "Wrong run, repeated or future sequence, lifecycle timeout, EOF and permanent health loss remain refused"
+          },
+          "oracle": {
+            "kind": "junit"
+          },
+          "resources": [
+            "offline-python"
+          ],
+          "readiness": [
+            "Pinned source; bounded authored anonymous-pipe peers and mocked clocks only, no sample, VM or service launch"
+          ],
+          "timeout": 300,
+          "cleanup": "Join controlled pipe peers/readers and retain original collection/JUnit.",
+          "dependencies": [],
+          "adapter": "offline-pytest",
+          "collection_safe": true,
+          "required_for_full": true,
+          "stress": false,
+          "sources": [
+            "test/mcp/test_managed_ipc_faults.py",
+            "fakenet/mcp/managed.py",
+            "fakenet/mcp/supervisor.py"
+          ],
+          "collection_profile": "controlled-offline-pytest-v1"
         }
       ]
     },

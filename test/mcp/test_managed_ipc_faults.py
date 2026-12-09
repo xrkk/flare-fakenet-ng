@@ -174,3 +174,53 @@ def test_mismatched_channel_cannot_send_later_lifecycle_requests(tmp_path, monke
         for kind in ('stacks', 'stop', 'health'):
             with pytest.raises(RuntimeError, match='run/sequence mismatch'):
                 managed.request(kind, timeout=0.1)
+
+
+@pytest.mark.parametrize('late_kind', ['health', 'start'])
+def test_only_expired_health_reply_can_be_drained_before_own_fresh_reply(tmp_path, monkeypatch, late_kind):
+    """A delayed health observation is not a corrupt run or a fresh observation."""
+    release = threading.Event()
+    first = True
+    def delayed(self, request, response):
+        nonlocal first
+        if first:
+            first = False
+            assert release.wait(2)
+        return 'send', response
+    monkeypatch.setattr(FaultInjector, 'ipc_response', delayed)
+    with transport(tmp_path, monkeypatch, 'ipc_once_timeout') as managed:
+        with pytest.raises(TimeoutError):
+            managed.request(late_kind, timeout=0.05)
+        release.set()
+        if late_kind == 'health':
+            assert managed.request('health', timeout=1) == {'probe': True}
+        else:
+            with pytest.raises(RuntimeError, match='run/sequence mismatch'):
+                managed.request('health', timeout=1)
+    rows = [json.loads(x) for x in (tmp_path / 'ipc-parent.jsonl').read_text().splitlines()]
+    if late_kind == 'health':
+        assert [x['frame']['seq'] for x in rows if x['event'] == 'response'] == [2]
+        assert [x['frame']['seq'] for x in rows if x['event'] == 'expired-health-response'] == [1]
+
+
+@pytest.mark.parametrize('fault', ['wrong_run', 'duplicate', 'future_sequence'])
+def test_expired_health_allowance_does_not_accept_corrupt_or_repeated_frames(tmp_path, monkeypatch, fault):
+    release = threading.Event()
+    def delayed(self, request, response):
+        if request['seq'] == 1:
+            assert release.wait(2)
+            if fault == 'wrong_run':
+                response['run_id'] = 'another-run'
+        elif fault == 'duplicate':
+            response['seq'] = 1
+        elif fault == 'future_sequence':
+            response['seq'] = 3
+        return 'send', response
+    monkeypatch.setattr(FaultInjector, 'ipc_response', delayed)
+    with transport(tmp_path, monkeypatch, 'ipc_once_timeout') as managed:
+        with pytest.raises(TimeoutError):
+            managed.request('health', timeout=0.05)
+        release.set()
+        with pytest.raises(RuntimeError, match='run/sequence mismatch'):
+            managed.request('health', timeout=1)
+        assert managed._protocol_failure is not None

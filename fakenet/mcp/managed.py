@@ -82,6 +82,7 @@ class ManagedProcess:
         self._reader = self._send = self._receive = None
         self._write_failed = False
         self._protocol_failure = self._read_failure = None
+        self._expired_health_sequences = set()
         self.initialized = self._initialization_attempted = False
         self.failure = None
         self.cleanup_errors = []
@@ -226,12 +227,32 @@ class ManagedProcess:
                 raise TimeoutError('managed IPC write deadline exceeded')
             if errors:
                 raise errors[0]
-            try:
-                response = self._responses.get(timeout=max(0, deadline - time.monotonic()))
-            except queue.Empty as exc:
-                raise TimeoutError('managed IPC response timeout') from exc
-            if isinstance(response, BaseException):
-                raise response
+            # Only a successfully sent health observation may expire without
+            # making its later reply a wire fault. It is never reused as fresh
+            # evidence: consume that exact same-run sequence once, then wait
+            # within this request's original deadline for its own reply.
+            expired = getattr(self, '_expired_health_sequences', None)
+            if expired is None:
+                expired = self._expired_health_sequences = set()
+            while True:
+                try:
+                    response = self._responses.get(timeout=max(0, deadline - time.monotonic()))
+                except queue.Empty as exc:
+                    if kind == 'health':
+                        if len(expired) >= 64:
+                            self._protocol_failure = RuntimeError('managed IPC expired health budget exceeded')
+                            raise self._protocol_failure from exc
+                        expired.add(seq)
+                    raise TimeoutError('managed IPC response timeout') from exc
+                if isinstance(response, BaseException):
+                    raise response
+                if (response.get('run_id') == self.run_id
+                        and type(response.get('seq')) is int
+                        and response['seq'] in expired):
+                    expired.remove(response['seq'])
+                    record_ipc(self.run_dir, 'parent', 'expired-health-response', response)
+                    continue
+                break
             record_ipc(self.run_dir, 'parent', 'response', response)
             if response.get('run_id') != self.run_id or response.get('seq') != seq:
                 # This channel has lost its run/sequence contract. Sending stop
