@@ -378,6 +378,7 @@ def parse_control_filter(text, control_ip=None):
         return {'ok': False, 'reason': 'filter_token_unknown', 'ports': []}
     token_re = re.compile(
         re.escape(_LOCAL_TOKEN) + r'|\(|\)|\b(?:and|or|not|true|false|outbound|ipv6|ip)\b(?!\.)|'
+        r'ip\.protocol\s*!=\s*6\b|'
         r'tcp\.srcport\s*!=\s*\d+|tcp\.srcport\s*==\s*\d+|'
         r'tcp\.dstport\s*!=\s*\d+|tcp\.dstport\s*==\s*\d+|'
         r'(?:ip|ipv6)\.dstaddr\s*(?:!=|==|<=|>=|<|>)\s*[0-9a-fA-F:.]+', re.IGNORECASE)
@@ -423,6 +424,10 @@ def parse_control_filter(text, control_ip=None):
             return ('const', False)
         if token == 'outbound':
             return ('const', True)
+        if re.fullmatch(r'ip\.protocol\s*!=\s*6', token):
+            # This proof concerns TCP control replies. The exact non-TCP
+            # guard preserves UDP capture without exempting control TCP.
+            return ('const', False)
         if token in ('ip', 'ipv6'):
             family = 6 if token == 'ipv6' else 4
             return ('const', control_address is None or

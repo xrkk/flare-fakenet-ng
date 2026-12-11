@@ -29,7 +29,8 @@ def apply_control_link_exclusion(filter_string, exclude_ip, exclude_port):
     """Append the control-link exclusion to a known main-filter shape.
 
     WinDivert's language has no unary negation, so the exclusion uses the
-    De-Morgan form ``ip.DstAddr != H or (tcp.SrcPort != P1 and ...)`` and
+    form ``ip.DstAddr != H or ip.Protocol != 6 or
+    (tcp.SrcPort != P1 and ...)`` and
     is folded only into the IPv4 arm, leaving IPv6 semantics untouched.
 
     Recognized shapes (the only ones the diverter produces):
@@ -40,14 +41,9 @@ def apply_control_link_exclusion(filter_string, exclude_ip, exclude_port):
 
     Unknown shapes raise ControlFilterError => fail closed.
     """
-    clause = build_control_link_exclusion_clause(exclude_ip, exclude_port)
-    if clause is None:
+    negative = build_control_link_exclusion_clause(exclude_ip, exclude_port)
+    if negative is None:
         return filter_string
-    ports = [item.strip() for item in
-             str(exclude_port).strip().split(',') if item.strip()]
-    keep_port = ' and '.join('tcp.SrcPort != %s' % port for port in ports)
-    negative = '(ip.DstAddr != %s or (%s))' % (
-        str(exclude_ip).strip(), keep_port)
     if negative in filter_string:
         return filter_string
     if filter_string == LEGACY_BASE:
@@ -147,8 +143,9 @@ def build_control_link_exclusion_clause(exclude_ip, exclude_port):
             'ControlLinkExcludeIp must be a canonical IPv4 address '
             '(fail closed)')
     keep_port = ' and '.join('tcp.SrcPort != %s' % port for port in ports)
-    # De Morgan over the port list: keep unless (dst==host AND any port hit)
-    return '(ip.DstAddr != %s or (%s))' % (exclude_ip, keep_port)
+    # TCP fields, even != comparisons, evaluate false on non-TCP packets in
+    # WinDivert. Keep UDP/DNS replies in the main handle for reverse NAT.
+    return '(ip.DstAddr != %s or ip.Protocol != 6 or (%s))' % (exclude_ip, keep_port)
 
 
 def exclusion_clause(filter_string, exclude_ip, exclude_port):

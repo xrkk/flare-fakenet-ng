@@ -69,6 +69,8 @@ WINE_ALLOWED_SKIPS = {
         'symlink creation unavailable',
     'test.mcp.test_capture_originals_artifacts::test_linked_registration_root_rejected_before_content_io[destination]':
         'symlink creation unavailable',
+    'test.mcp.test_controlfilter_protocol::test_native_control_filter_protocol_semantics':
+        'native WinDivert DLL evaluation requires Windows',
     'test.mcp.test_singleinstance::test_second_acquire_fails':
         'posix flock path tested here',
     'test.mcp.test_singleinstance::test_acquire_or_exit_exits_with_3':

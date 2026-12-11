@@ -60,7 +60,7 @@ def test_local_management_exemption_keeps_remote_control_proof(base):
     ports = '28788,28787,28790'
     remote = apply_loopback_exclusion(apply_control_link_exclusion(base, host, ports))
     actual = apply_local_control_exclusion(remote, local, ports)
-    remote_clause = '(ip.DstAddr != 192.0.2.1 or (tcp.SrcPort != 28788 and tcp.SrcPort != 28787 and tcp.SrcPort != 28790))'
+    remote_clause = '(ip.DstAddr != 192.0.2.1 or ip.Protocol != 6 or (tcp.SrcPort != 28788 and tcp.SrcPort != 28787 and tcp.SrcPort != 28790))'
     result = parse_control_filter(actual, host)
     assert result['ok'], result
     assert result['ports'] == [28787, 28788, 28790]
