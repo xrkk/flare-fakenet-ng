@@ -585,6 +585,64 @@
             "fakenet/diverters/linuxnetpolicy.py",
             "fakenet/mcp/linuxrunner.py"
           ]
+        },
+        {
+          "id": "CORE-CONTROL-PROTOCOL-SAFETY",
+          "suite_id": "CORE-UNIT",
+          "title": "TCP control exclusions preserve UDP and DNS reverse NAT",
+          "platforms": [
+            "windows"
+          ],
+          "modes": [
+            "offline"
+          ],
+          "input": {
+            "modules": [
+              "test/mcp/test_controlfilter_protocol.py",
+              "test/mcp/test_live_egress_contract.py",
+              "test/mcp/test_local_control_exclusion.py",
+              "test/mcp/test_default_control_ports.py",
+              "test/mcp/test_egress_verification.py",
+              "test/mcp/test_full_review_regressions.py"
+            ]
+          },
+          "steps": [
+            "Collect the explicitly registered modules with the fixed Windows Python and pydivert DLL",
+            "Run the frozen node IDs and retain JUnit and collection",
+            "Evaluate real WinDivert filters in memory; never open a driver handle or inject a packet"
+          ],
+          "expected": {
+            "positive": "all collected nodes have exactly one passing result",
+            "negative": "failure/error/skip/missing/duplicate/extra/collection mismatch is not pass"
+          },
+          "oracle": {
+            "kind": "junit"
+          },
+          "resources": [
+            "offline-python"
+          ],
+          "readiness": [
+            "interpreter exists",
+            "run directory is writable",
+            "static import/direct-dependency review completed"
+          ],
+          "timeout": 600,
+          "cleanup": "only pytest temp files inside this run directory; no external resource owned",
+          "dependencies": [],
+          "adapter": "offline-pytest",
+          "collection_safe": true,
+          "required_for_full": true,
+          "stress": false,
+          "sources": [
+            "test/mcp/test_controlfilter_protocol.py",
+            "test/mcp/test_live_egress_contract.py",
+            "test/mcp/test_local_control_exclusion.py",
+            "test/mcp/test_default_control_ports.py",
+            "test/mcp/test_egress_verification.py",
+            "test/mcp/test_full_review_regressions.py",
+            "fakenet/mcp/controlfilter.py",
+            "fakenet/mcp/egress_verification.py"
+          ]
         }
       ]
     },
